@@ -18,6 +18,15 @@
  * const game=createGame({storage,seed}); game.state is a live read-only-by-
  * convention snapshot. tick(dt,{thrust:0..1,turn:-1..1,brake,mine}) advances
  * up to1 simulation second per call; longer suspended-tab catch-up is dropped.
+ * setThrottle(0..1) persists manual throttle; explicit tick thrust overrides it
+ * for that tick only. Omit thrust to use the setting. ship.appliedThrottle is
+ * actual fuel-limited output. turn applies finite reaction-wheel torque;
+ * angularVelocity (rad/s) coasts with SAS off. setSAS(boolean) enables finite-
+ * torque rate damping on release, not heading hold. Ideal electrically powered
+ * wheels use no propellant. Approximate disc inertia depends on craft mass.
+ * There is no angular drag or rate cap. Manual turn/thrust/brake cancels return.
+ * Return guidance and brake share the same torque limits and CLEAR manual
+ * throttle for safety: release/cancel does not revive a previous engine burn.
  * world.time is the persistent system clock, flight.time resets each launch.
  * world.bodies: {id,name,x,y,vx,vy,radius,mu,resource,samplesRemaining,...}.
  * ship.status: docked|flying|landed|crashed; ship.landedBodyId identifies a
@@ -48,7 +57,9 @@
  * Commands return{ok,message}; subscribe(fn) emits discrete events only.
  * save()/reset(), equip(), launch(), research(), claimMission(), separate(),
  * getNearestAsteroid(), sampleSurface(), rescue() are public commands.
- * Version2 saves include flight/body state. Old/incomplete saves start fresh.
+ * Version3 persists flight controls; valid Version2 migrates to throttle/rate0,
+ * SAS enabled. Storage key stays stable. Older/malformed saves start fresh.
+ * Launch/recovery/rescue clear throttle and angular rate.
  */
 
 export const MODULES = {
@@ -84,12 +95,15 @@ export const MISSIONS = [
   { id: 'surface-sample', name: '地表地质学', description: '在行星或卫星采集 8 单位地表样本', target: 8, metric: 'surfaceSamples', credits: 180, science: 15 },
   { id: 'miner', name: '轨道矿工', description: '累计回收 40 单位矿物', target: 40, metric: 'recovered', credits: 300, science: 25 },
 ];
-export const PHYSICS = Object.freeze({ step: 1 / 120, shipRadius: 6, landingSpeed: 12, recoverySpeed: 12, fuelRate: 2.4 });
+export const PHYSICS = Object.freeze({ step: 1 / 120, shipRadius: 6, landingSpeed: 12, recoverySpeed: 12, fuelRate: 2.4,
+  attitudeTorque: 4665.6, guidanceTurnRate: 2.4 }); // kN·m; starter α=4.8 rad/s²
 const SAVE_KEY = 'orbital-scavenger-save-v1';
 const RESOURCE_VALUES = { iron: 8, ice: 10, crystal: 18 };
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const distance = (a, b = { x: 0, y: 0 }) => Math.hypot(a.x - b.x, a.y - b.y);
 const wrapAngle = value => Math.atan2(Math.sin(value), Math.cos(value));
+const initialControls = () => ({ throttle: 0, appliedThrottle: 0, angularVelocity: 0, sas: true });
+const controlValue = (value, min, max) => Number.isFinite(Number(value)) ? clamp(Number(value), min, max) : 0;
 
 /** Analytic circular ephemeris: fixed primary, restricted three-body model. */
 export function bodiesAtTime(bodies, time) {
@@ -169,7 +183,7 @@ function initialState(seed) {
       remaining: 35 + Math.floor(random() * 65), rotation: random() * Math.PI * 2 });
   }
   return {
-    version: 2, seed, phase: 'hangar', credits: 480, science: 0,
+    version: 3, seed, phase: 'hangar', credits: 480, science: 0,
     inventory: { iron: 0, ice: 0, crystal: 0 },
     loadout: { engine: 'sparrow', tank: 'standard', cargo: 'small', tool: 'drill' },
     ownedModules: ['sparrow', 'standard', 'small', 'drill'],
@@ -181,7 +195,7 @@ function initialState(seed) {
         { id: 'home', name: '母星 · 赫利俄斯', x: 0, y: 0, vx: 0, vy: 0, radius: 160, mu: 70000, resource: 'iron', samplesRemaining: 80 },
         { id: 'moon', name: '卫星 · 塞勒涅', x: 1100, y: 0, vx: 0, vy: Math.sqrt(70000 / 1100), radius: 55, mu: 1800, resource: 'crystal', samplesRemaining: 120, orbitRadius: 1100, orbitPhase: -.55 },
       ] },
-    ship: { x: 0, y: -190, vx: 0, vy: 0, angle: -Math.PI / 2, fuel: 100, maxFuel: 100,
+    ship: { x: 0, y: -190, vx: 0, vy: 0, angle: -Math.PI / 2, ...initialControls(), fuel: 100, maxFuel: 100,
       cargo: { iron: 0, ice: 0, crystal: 0 }, capacity: 30, hull: 100, thrusting: false, status: 'docked', landedBodyId: null },
     flight: { time: 0, distance: 190, mined: 0, returning: false, separated: false, miningCooldown: 0, telemetry: null, trajectory: [], autopilot: null },
     asteroids, debris: [], log: [], lastMessage: '装配你的飞船，开启第一次轨道采矿。',
@@ -191,7 +205,7 @@ function initialState(seed) {
 function isValidSave(saved) {
   const finite = (object, keys) => object && keys.every(key => Number.isFinite(object[key]));
   const resources = object => finite(object, ['iron', 'ice', 'crystal']) && Object.values(object).every(value => value >= 0);
-  if (saved?.version !== 2 || !['hangar', 'flight'].includes(saved.phase) ||
+  if (![2, 3].includes(saved?.version) || !['hangar', 'flight'].includes(saved.phase) ||
       !finite(saved, ['credits', 'science']) || !finite(saved.ship, ['x', 'y', 'vx', 'vy', 'angle', 'fuel', 'maxFuel', 'hull', 'capacity']) ||
       !finite(saved.world, ['time', 'recoveryRadius', 'miningReach']) ||
       !finite(saved.flight, ['time', 'distance', 'mined', 'miningCooldown']) ||
@@ -210,6 +224,9 @@ function isValidSave(saved) {
   if (!saved.asteroids.every(rock => finite(rock, ['x', 'y', 'radius', 'remaining']) && rock.radius > 0 && RESOURCE_VALUES[rock.resource])) return false;
   if (['landed', 'crashed'].includes(saved.ship.status) &&
       (!['home', 'moon'].includes(saved.ship.landedBodyId) || !Number.isFinite(saved.flight.landingAngle))) return false;
+  if (saved.version === 3 && (!finite(saved.ship, ['throttle', 'appliedThrottle', 'angularVelocity']) ||
+      saved.ship.throttle < 0 || saved.ship.throttle > 1 || saved.ship.appliedThrottle < 0 || saved.ship.appliedThrottle > 1 ||
+      typeof saved.ship.sas !== 'boolean')) return false;
   return true;
 }
 
@@ -220,7 +237,10 @@ export function createGame(options = {}) {
   let state = initialState(seed);
   try {
     const saved = JSON.parse(storage?.getItem(SAVE_KEY) || 'null');
-    if (isValidSave(saved)) state = saved;
+    if (isValidSave(saved)) {
+      if (saved.version === 2) { Object.assign(saved.ship, initialControls()); saved.ship.thrusting = false; saved.version = 3; }
+      state = saved;
+    }
   } catch { /* Storage may be disabled or contain an interrupted write. */ }
   const listeners = new Set();
   function save() {
@@ -240,9 +260,12 @@ export function createGame(options = {}) {
     const parts = Object.entries(state.loadout).map(([slot, id]) => MODULES[slot].find(m => m.id === id));
     const dryMass = parts.reduce((sum, m) => sum + m.mass, 18);
     const mass = dryMass + cargoCount() * .05;
+    const momentOfInertia = mass * PHYSICS.shipRadius ** 2 / 2;
     return { mass, dryMass, thrust: parts[0].thrust, fuel: parts[1].fuel, capacity: parts[2].capacity,
       yield: parts[3].yield, deltaV: parts[0].thrust / mass * (state.phase === 'hangar' ? parts[1].fuel : state.ship.fuel) / PHYSICS.fuelRate, cargoUsed: cargoCount(),
-      speed: Math.hypot(state.ship.vx, state.ship.vy), acceleration: parts[0].thrust / mass };
+      speed: Math.hypot(state.ship.vx, state.ship.vy), acceleration: parts[0].thrust / mass,
+      momentOfInertia, angularAcceleration: PHYSICS.attitudeTorque / momentOfInertia,
+      angularMomentum: momentOfInertia * state.ship.angularVelocity };
   }
   function equip(slot, id) {
     if (state.phase !== 'hangar') return result(false, '请先返回基地，再调整装配');
@@ -262,11 +285,11 @@ export function createGame(options = {}) {
     if (state.phase !== 'hangar') return result(false, '飞船已在航行中');
     const stats = getStats();
     state.phase = 'flight'; state.stats.launches++;
-    state.ship = { x: 0, y: -190, vx: 0, vy: -10, angle: -Math.PI / 2, fuel: stats.fuel,
+    state.ship = { x: 0, y: -190, vx: 0, vy: -10, angle: -Math.PI / 2, ...initialControls(), fuel: stats.fuel,
       maxFuel: stats.fuel, cargo: { iron: 0, ice: 0, crystal: 0 }, capacity: stats.capacity, hull: 100, thrusting: false, status: 'flying', landedBodyId: null };
     state.flight = { time: 0, distance: 190, mined: 0, returning: false, separated: false, miningCooldown: 0, telemetry: null, trajectory: [], autopilot: null };
     refreshFlight(true);
-    return result(true, '发射成功！按 W / ↑ 推进，A D 转向，空格消耗燃料逆推制动；靠近矿石按 E 采集');
+    return result(true, '发射成功！W / ↑ 瞬时推进，油门可持续点火；A D 施加转向力矩，SAS 松手减旋；空格逆推，E 采集');
   }
   function getNearestAsteroid() {
     let nearest = null;
@@ -305,6 +328,7 @@ export function createGame(options = {}) {
     state.phase = 'hangar'; state.flight.returning = false; state.flight.autopilot = null;
     state.ship.status = 'docked'; state.ship.landedBodyId = null;
     state.ship.vx = state.ship.vy = 0; state.ship.thrusting = false;
+    Object.assign(state.ship, { throttle: 0, appliedThrottle: 0, angularVelocity: 0 });
     state.ship.cargo = { iron: 0, ice: 0, crystal: 0 };
     return result(true, `回收成功！${count} 单位矿物 · +${income} 信用点 · +${Math.floor(count / 2)} 科研点`);
   }
@@ -328,8 +352,22 @@ export function createGame(options = {}) {
     if (state.phase !== 'flight') return result(false, '飞船已停靠基地');
     if (state.ship.status === 'crashed') return result(false, '飞船已坠毁，请请求救援');
     if (state.ship.fuel <= 0) return result(false, '燃料耗尽，返航导航无法推进；可继续滑行或主动请求救援');
+    state.ship.throttle = 0;
     state.flight.returning = true; state.flight.autopilot = 'navigating';
     return result(true, '返航导航已接管：使用真实推力与燃料，安全进入回收区后自动回收；不保证绕开天体');
+  }
+  function manualControl() { state.flight.returning = false; state.flight.autopilot = null; }
+  function setThrottle(value) {
+    if (state.phase !== 'flight' || state.ship.status === 'crashed') return result(false, '需要可操纵的在航飞船才能调整油门');
+    if (!Number.isFinite(value)) return result(false, '油门需要 0 到 1 之间的数值');
+    manualControl();
+    state.ship.throttle = clamp(value, 0, 1);
+    return result(true, '手动油门 ' + Math.round(state.ship.throttle * 100) + '%');
+  }
+  function setSAS(enabled) {
+    if (typeof enabled !== 'boolean') return result(false, 'SAS 设置需要布尔值');
+    state.ship.sas = enabled;
+    return result(true, enabled ? 'SAS 已开启：松开转向后施加有限力矩减旋' : 'SAS 已关闭：松开转向后保持旋转惯性');
   }
   function separate() {
     if (state.phase !== 'flight') return result(false, '发射后才能执行分离');
@@ -383,9 +421,23 @@ export function createGame(options = {}) {
     state.stats.rescues++;
     state.phase = 'hangar'; state.flight.returning = false; state.flight.autopilot = null;
     Object.assign(state.ship, { x: 0, y: -190, vx: 0, vy: 0, hull: 100, status: 'docked', landedBodyId: null,
-      thrusting: false, cargo: { iron: 0, ice: 0, crystal: 0 } });
+      ...initialControls(), thrusting: false, cargo: { iron: 0, ice: 0, crystal: 0 } });
     refreshFlight(true);
     return result(true, '救援辅助已执行：人员返回基地，本次货物全部丢弃；此操作不是正常轨道飞行');
+  }
+  // A finite wheel torque changes angular momentum; no orientation teleport.
+  function rotate(dt, turn = 0, targetAngle = null) {
+    const ship = state.ship, maximum = getStats().angularAcceleration;
+    let acceleration = turn * maximum;
+    if (targetAngle !== null) {
+      const desiredRate = clamp(wrapAngle(targetAngle - ship.angle) * 4, -PHYSICS.guidanceTurnRate, PHYSICS.guidanceTurnRate);
+      acceleration = clamp((desiredRate - ship.angularVelocity) / dt, -maximum, maximum);
+    } else if (turn === 0 && ship.sas) {
+      acceleration = clamp(-ship.angularVelocity / dt, -maximum, maximum);
+    }
+    const previous = ship.angularVelocity;
+    ship.angularVelocity += acceleration * dt;
+    ship.angle = wrapAngle(ship.angle + (previous + ship.angularVelocity) * .5 * dt);
   }
   function navigationControl(dt) {
     const ship = state.ship, stats = getStats();
@@ -398,7 +450,7 @@ export function createGame(options = {}) {
     const ax = (dx / Math.max(1, gap) * speed - ship.vx) / 1.1 - g.x;
     const ay = (dy / Math.max(1, gap) * speed - ship.vy) / 1.1 - g.y;
     const desiredAngle = Math.atan2(ay, ax);
-    ship.angle = wrapAngle(ship.angle + clamp(wrapAngle(desiredAngle - ship.angle), -2.4 * dt, 2.4 * dt));
+    rotate(dt, 0, desiredAngle);
     const alignment = Math.cos(wrapAngle(desiredAngle - ship.angle));
     return alignment > .95 ? clamp(Math.hypot(ax, ay) / (stats.acceleration * (state.flight.separated ? 1.2 : 1)), 0, 1) : 0;
   }
@@ -411,6 +463,7 @@ export function createGame(options = {}) {
       const relativeSpeed = Math.hypot(ship.vx - body.vx, ship.vy - body.vy);
       ship.x = body.x + nx * surface; ship.y = body.y + ny * surface;
       ship.vx = body.vx; ship.vy = body.vy; ship.thrusting = false;
+      ship.angularVelocity = 0; ship.throttle = 0; ship.appliedThrottle = 0;
       state.flight.returning = false; state.flight.autopilot = null;
       if (relativeSpeed <= PHYSICS.landingSpeed) {
         ship.status = 'landed'; ship.landedBodyId = body.id;
@@ -434,6 +487,10 @@ export function createGame(options = {}) {
     // keep coast trajectories stable at any normal browser frame rate.
     dt = Math.min(dt, 1);
     const ship = state.ship, flight = state.flight;
+    const turn = controlValue(input.turn, -1, 1);
+    const momentaryThrust = Object.hasOwn(input, 'thrust') ? controlValue(input.thrust, 0, 1) : null;
+    if (ship.status !== 'crashed' && (turn !== 0 || momentaryThrust > 0 || input.brake)) manualControl();
+    if (input.brake) ship.throttle = 0;
     const steps = Math.ceil(dt / PHYSICS.step), h = dt / steps;
     for (let i = 0; i < steps && state.phase === 'flight'; i++) {
       flight.time += h; flight.miningCooldown = Math.max(0, flight.miningCooldown - h);
@@ -447,16 +504,17 @@ export function createGame(options = {}) {
       else if (input.brake && Math.hypot(ship.vx, ship.vy) > .1) {
         // Pilot assistance points retrograde; all deceleration uses engine force.
         const desiredAngle = Math.atan2(-ship.vy, -ship.vx);
-        ship.angle = wrapAngle(ship.angle + clamp(wrapAngle(desiredAngle - ship.angle), -2.4 * h, 2.4 * h));
+        rotate(h, 0, desiredAngle);
         const alignment = Math.cos(wrapAngle(desiredAngle - ship.angle));
         thrust = alignment > .95 ? Math.min(1, Math.hypot(ship.vx, ship.vy) / (getStats().acceleration * .3)) : 0;
       } else {
-        ship.angle = wrapAngle(ship.angle + clamp(Number(input.turn) || 0, -1, 1) * 2.4 * h);
-        thrust = clamp(Number(input.thrust) || 0, 0, 1);
+        rotate(h, turn);
+        thrust = input.brake ? 0 : (momentaryThrust ?? ship.throttle);
       }
       thrust = Math.min(thrust, ship.fuel / (PHYSICS.fuelRate * h));
       const acceleration = getStats().acceleration * (flight.separated ? 1.2 : 1) * thrust;
       ship.thrusting = thrust > 0;
+      ship.appliedThrottle = thrust;
       ship.fuel = Math.max(0, ship.fuel - thrust * PHYSICS.fuelRate * h);
       if (ship.status === 'landed') {
         const body = state.world.bodies.find(b => b.id === ship.landedBodyId);
@@ -498,8 +556,8 @@ export function createGame(options = {}) {
 
   return {
     get state() { return state; }, getStats, equip, launch, collect, recover, research, claimMission,
-    getNearestAsteroid, returnHome, separate, tick, save, getTelemetry, predictTrajectory, sampleSurface, rescue,
-    cancelReturn() { state.flight.returning = false; state.flight.autopilot = null; return result(true, '已切换为手动驾驶'); },
+    getNearestAsteroid, returnHome, separate, tick, save, getTelemetry, predictTrajectory, sampleSurface, rescue, setThrottle, setSAS,
+    cancelReturn() { manualControl(); return result(true, '已切换为手动驾驶'); },
     subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
     reset() { state = initialState(seed); state.world.bodies = bodiesAtTime(state.world.bodies, 0); refreshFlight(true); return result(true, '已开始新的探索记录'); },
   };

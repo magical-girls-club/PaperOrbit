@@ -29,10 +29,30 @@ test('dashboard, navigation, locked modules and responsive screenshots', async (
   await page.getByRole('button', { name: '航天器组装', exact: true }).click();
   const hangar = page.getByRole('dialog', { name: '航天器组装机库' });
   await expect(hangar).toBeVisible();
-  await expect(hangar.locator('[data-action=launch]')).toBeInViewport();
-  await expect(hangar.getByRole('button', { name: '未解锁' }).first()).toBeDisabled();
+  await expect(hangar.locator('[data-hg-action=launch]')).toBeEnabled();
+  const craft = hangar.locator('.hg-craft-svg');
+  const initialCraft = await craft.getAttribute('aria-label');
+  const initialStats = await hangar.locator('.hg-vessel-stats').textContent();
+  const initialCredits = await hangar.locator('.hg-credit').textContent();
+  await hangar.getByRole('tab', { name: '推进系统' }).focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(hangar.getByRole('tab', { name: '燃料舱' })).toHaveAttribute('aria-selected', 'true');
+  await hangar.locator('[data-hg-part=extended]').click();
+  await expect(hangar.locator('[data-hg-part=extended]')).toHaveAttribute('aria-pressed', 'true');
+  await expect(hangar.locator('.hg-detail-title')).toContainText('T-180');
+  await expect(hangar.locator('[data-hg-action=equip]')).toBeDisabled();
+  await expect(hangar.locator('[data-hg-action=equip]')).toHaveText('科技尚未解锁');
+  // Inspecting a locked part must not purchase it or modify the vessel.
+  await expect(craft).toHaveAttribute('aria-label', initialCraft);
+  await expect(hangar.locator('.hg-vessel-stats')).toHaveText(initialStats);
+  await expect(hangar.locator('.hg-credit')).toHaveText(initialCredits);
+  await hangar.locator('.hg-craft-svg [data-hg-slot=tool] .hg-part-fill').click();
+  await expect(hangar.getByRole('tab', { name: '采集装置' })).toHaveAttribute('aria-selected', 'true');
+  await hangar.locator('[data-hg-part=laser]').click();
+  await expect(hangar.locator('.hg-requirement')).toContainText('激光采矿');
+  await hangar.locator('.hg-craft-svg').scrollIntoViewIfNeeded();
   await screenshot(page, testInfo, 'hangar');
-  await hangar.getByRole('button', { name: '关闭' }).click();
+  await hangar.getByRole('button', { name: '关闭组装机库' }).click();
   await page.getByRole('button', { name: '科技研发', exact: true }).click();
   const research = page.getByRole('dialog', { name: '科技研发中心' });
   await expect(research.getByRole('button', { name: '研发', exact: true }).first()).toBeDisabled();
@@ -78,10 +98,70 @@ test('first flight: hold control, mine, physical return, claim, research, equip 
   await page.getByRole('dialog').locator('.itemcard').filter({ hasText: '激光采矿' }).getByRole('button', { name: '研发', exact: true }).click();
   await page.getByRole('button', { name: '关闭' }).click();
   await page.getByRole('button', { name: '航天器组装', exact: true }).click();
-  await page.getByRole('dialog').locator('.itemcard').filter({ hasText: 'L-02 / 激光采集器' }).getByRole('button', { name: '装配', exact: true }).click();
+  const hangar = page.getByRole('dialog', { name: '航天器组装机库' });
+  await hangar.getByRole('tab', { name: '采集装置' }).click();
+  const toolPaths = () => hangar.locator('.hg-craft-svg [data-hg-slot=tool] path').evaluateAll(paths => paths.map(path => path.getAttribute('d')));
+  const drillPaths = await toolPaths();
+  const oldMass = await hangar.locator('.hg-vessel-stats > div').first().textContent();
+  await hangar.locator('[data-hg-part=laser]').click();
+  await expect(hangar.locator('[data-hg-action=equip]')).toBeEnabled();
+  expect(await toolPaths()).toEqual(drillPaths); // Browsing alone does not change the craft.
+  await hangar.locator('[data-hg-action=equip]').click();
+  await expect(hangar.locator('[data-hg-action=equip]')).toBeDisabled();
+  await expect(hangar.locator('.hg-craft-svg')).toHaveAttribute('aria-label', /激光采集器/);
+  expect(await toolPaths()).not.toEqual(drillPaths);
+  await expect(hangar.locator('.hg-vessel-stats > div').first()).not.toHaveText(oldMass);
+  await screenshot(page, testInfo, 'hangar-upgraded');
+  // Purchased ownership and equipped loadout both survive reload.
   await page.reload();
   await page.getByRole('button', { name: '航天器组装', exact: true }).click();
-  await expect(page.getByRole('dialog').locator('.itemcard').filter({ hasText: 'L-02 / 激光采集器' }).getByRole('button', { name: '已装配', exact: true })).toBeDisabled();
+  await hangar.getByRole('tab', { name: '采集装置' }).click();
+  await expect(hangar.locator('[data-hg-part=laser]')).toContainText('已装配');
+  await expect(hangar.locator('.hg-craft-svg')).toHaveAttribute('aria-label', /激光采集器/);
+  const credits = await hangar.locator('.hg-credit').textContent();
+  await hangar.locator('[data-hg-part=drill]').click();
+  await hangar.locator('[data-hg-action=equip]').click();
+  expect(await toolPaths()).toEqual(drillPaths);
+  await hangar.locator('[data-hg-part=laser]').click();
+  await expect(hangar.locator('[data-hg-action=equip]')).toHaveText('装配此部件 →');
+  await hangar.locator('[data-hg-action=equip]').click();
+  await expect(hangar.locator('.hg-credit')).toHaveText(credits);
+});
+
+test('manual flight console: sustained throttle, cut-off and SAS controls', async ({ page }, testInfo) => {
+  await page.locator('[data-action=launch]').click();
+  const throttle = page.getByRole('slider', { name: '持续油门' });
+  await expect(throttle).toHaveValue('0');
+  await throttle.evaluate(input => input.scrollIntoView({ block: 'center' }));
+  const box = await throttle.boundingBox();
+  // Use an actual pointer gesture on the range, not injected DOM/game state.
+  await page.mouse.click(box.x + box.width * .35, box.y + box.height / 2);
+  await expect.poll(async () => Number(await throttle.inputValue())).toBeGreaterThan(20);
+  await expect.poll(async () => Number(await throttle.inputValue())).toBeLessThan(50);
+  await expect(page.locator('[data-live=actual-throttle]')).not.toHaveText('0%');
+  await page.locator('[data-action=cut-throttle]').click();
+  await expect(throttle).toHaveValue('0');
+  await expect(page.locator('[data-live=actual-throttle]')).toHaveText('0%');
+  const sas = page.locator('[data-action=sas]');
+  await expect(sas).toHaveAttribute('aria-pressed', 'true');
+  await sas.click();
+  await expect(sas).toHaveAttribute('aria-pressed', 'false');
+  const rate = () => page.locator('[data-live=attitude-rate]').innerText().then(text => Math.abs(Number.parseFloat(text)));
+  await page.keyboard.down('d');
+  await page.waitForTimeout(450);
+  await page.keyboard.up('d');
+  await expect.poll(rate).toBeGreaterThan(1);
+  await page.waitForTimeout(350);
+  await expect.poll(rate).toBeGreaterThan(1); // Inertia remains after release with SAS off.
+  await sas.click();
+  await expect(sas).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(rate).toBeLessThan(1);
+  await page.keyboard.press('z');
+  await expect(throttle).toHaveValue('100');
+  await page.keyboard.press('x');
+  await expect(throttle).toHaveValue('0');
+  await expect(page.locator('[data-live=actual-throttle]')).toHaveText('0%');
+  await screenshot(page, testInfo, 'flight-controls');
 });
 
 test('manual safe touchdown permits surface sampling and recovery', async ({ page }, testInfo) => {

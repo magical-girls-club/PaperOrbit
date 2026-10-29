@@ -10,12 +10,17 @@ npm run test:e2e:report  # Opens the last HTML report
 
 The config uses full Chromium (`channel: 'chromium'`), avoiding the separate
 headless-shell binary. Each test gets fresh localStorage. The suite exercises
-visible UI only: navigation, locked modules/research, pointer-hold thrust through
-telemetry updates, mining, fuel-consuming return, rewards, research, equip,
-reload persistence, and manual landing/surface sampling/recovery. Desktop is
+visible UI only: navigation; catalog selection by keyboard and ship schematic;
+locked-module inspection without purchasing or modifying the craft; pointer-hold
+thrust through telemetry updates; mining; fuel-consuming return; rewards and
+research; laser purchase with changed ship geometry and mass; reload persistence
+of loadout and ownership (including free re-equipping); sustained-throttle slider,
+actual thrust, cut-off and real torque/inertia with SAS damping; and manual landing/surface sampling/recovery.
+No tests import the game, seed storage, mock physics, or inject game state. DOM
+reads are used only for observations and screenshots. Desktop is
 1440×1080; mobile is Pixel 7 emulation at 390×844.
 
-Screenshots are written to `artifacts/{project}-{dashboard,hangar,flight,landed}.png`
+Screenshots are written to `artifacts/{project}-{dashboard,hangar,hangar-upgraded,flight,flight-controls,landed}.png`
 and attached to the report. Mobile also has a flight viewport capture. These are
 inspection artifacts, not pixel snapshots: platform font rendering and live simulated trajectories make pixel-perfect
 baselines inappropriate. The suite strictly fails on all uncaught JavaScript and
