@@ -547,6 +547,93 @@ input:focus-visible {
   text-align: center;
 }
 
+.pause-btn[aria-pressed="true"] {
+  background: #fcedea;
+  border-color: var(--red);
+  color: var(--red);
+}
+
+.pause-banner {
+  pointer-events: auto;
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px;
+  background: #fdf9ea;
+  border: 1.5px solid var(--red);
+  border-radius: 3px 6px 4px 4px;
+  box-shadow: 3px 3px 0 rgba(36, 38, 41, 0.16);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--red);
+}
+
+.pause-banner.is-hidden {
+  display: none;
+}
+
+.save-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.save-slots {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+
+.save-slot-card {
+  border: 1.5px solid #9b9587;
+  padding: 12px 14px;
+  background: #fdfcf7;
+  border-radius: 2px 5px 3px 4px;
+  box-shadow: 2px 2px 0 rgba(36, 38, 41, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.save-slot-card.is-empty {
+  background: #f4f1e7;
+  border-style: dashed;
+}
+
+.save-slot-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.save-slot-head strong {
+  font-size: 13px;
+}
+
+.save-slot-head time {
+  font: 9.5px var(--font-mono);
+  color: var(--guide);
+}
+
+.save-slot-summary {
+  font-size: 11px;
+  color: var(--ink-soft);
+  min-height: 18px;
+}
+
+.save-slot-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.save-slot-actions .sketch-btn {
+  flex: 1;
+}
+
 .toast {
   position: fixed;
   top: 66px;
@@ -853,7 +940,20 @@ input:focus-visible {
 
   .controlbar .sketch-btn {
     flex: 1;
-    padding: 8px 4px;
+    padding: 7px 3px;
+  }
+
+  .warp-group .sketch-btn {
+    flex: 0 0 auto;
+    padding: 7px 6px;
+  }
+
+  .warp-readout {
+    min-width: 30px;
+  }
+
+  .save-slots {
+    grid-template-columns: 1fr;
   }
 
   .hud-row.bottom {

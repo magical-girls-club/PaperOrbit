@@ -65,6 +65,14 @@ test('dashboard, navigation, locked modules and responsive screenshots', async (
   await page.getByRole('button', { name: '操作指南', exact: true }).click();
   await expect(page.getByRole('dialog', { name: '飞行指南' })).toBeVisible();
   await page.getByRole('button', { name: '关闭' }).click();
+  await page.getByRole('button', { name: '存档管理', exact: true }).click();
+  const saves = page.getByRole('dialog', { name: '存档管理' });
+  await expect(saves).toBeVisible();
+  await expect(saves.locator('[data-load-slot=slot1]')).toBeDisabled();
+  await saves.locator('[data-save-slot=slot1]').click();
+  await expect(saves.locator('[data-load-slot=slot1]')).toBeEnabled();
+  await screenshot(page, testInfo, 'saves');
+  await page.getByRole('button', { name: '关闭' }).click();
 });
 
 test('liftoff, parachute landing, surface sampling, recovery, claim, research and equip', async ({ page }, testInfo) => {
@@ -173,6 +181,10 @@ test('manual flight console: sustained throttle, cut-off and SAS modes', async (
   await page.keyboard.press('x');
   await expect(throttle).toHaveValue('0');
   await expect(page.locator('[data-live=actual-throttle]')).toHaveText('0%');
+  await page.locator('.warp-group [data-action=pause]').click();
+  await expect(page.locator('[data-live=pause-banner]')).toBeVisible();
+  await page.locator('[data-live=pause-banner] [data-action=pause]').click();
+  await expect(page.locator('[data-live=pause-banner]')).toBeHidden();
   await screenshot(page, testInfo, 'flight-controls');
 });
 

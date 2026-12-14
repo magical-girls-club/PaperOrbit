@@ -57,3 +57,37 @@ test('staging separation sheds booster mass and spawns dynamic ballistic debris'
   advance(game, 1);
   assert.notEqual(game.state.debris[0]?.y, d0.y);
 });
+
+test('multi-slot save/load isolation, delete, and JSON export/import round-trip', () => {
+  const save = storage();
+  const game = createGame({ storage: save });
+  game.launch();
+  advance(game, 12, { thrust: 1 });
+  const savedY = game.state.ship.y;
+  const savedFuel = game.state.ship.fuel;
+  assert.equal(game.saveSlot('slot1').ok, true);
+
+  const slots = game.listSaves();
+  assert.equal(slots.find(s => s.id === 'slot1').empty, false);
+  assert.equal(slots.find(s => s.id === 'slot2').empty, true);
+
+  // Mutate / crash live game after saving
+  Object.assign(game.state.ship, { status: 'crashed', fuel: 0, y: -60006 });
+  assert.equal(game.loadSlot('slot1').ok, true);
+  assert.equal(game.state.ship.status, 'flying');
+  assert.ok(Math.abs(game.state.ship.y - savedY) < 1e-6);
+  assert.ok(Math.abs(game.state.ship.fuel - savedFuel) < 1e-6);
+
+  const exported = game.exportSave();
+  assert.equal(game.importSave('{bad json').ok, false);
+  assert.equal(game.state.ship.status, 'flying'); // untouched on invalid import
+
+  game.terminateMission();
+  assert.equal(game.state.phase, 'hangar');
+  assert.equal(game.importSave(exported).ok, true);
+  assert.equal(game.state.phase, 'flight');
+  assert.ok(Math.abs(game.state.ship.y - savedY) < 1e-6);
+
+  assert.equal(game.deleteSlot('slot1').ok, true);
+  assert.equal(game.listSaves().find(s => s.id === 'slot1').empty, true);
+});

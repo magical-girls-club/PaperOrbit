@@ -13,6 +13,7 @@ let stage = null;
 let modal = null;
 let toastTimer = null;
 let warp = 1;
+let paused = false;
 let selectedTargetId = null;
 
 const heldKeys = new Set();
@@ -22,6 +23,7 @@ const icons = {
   rocket: '<path d="M14 4c3-2 5-2 6-2 0 2 0 5-2 8l-7 7-4-4 7-9Z"/><path d="m7 13-3 1-2 4 5-1m4 0-1 5 4-2 1-3M14 8h.01"/>',
   mission: '<path d="M5 3h14v18H5zM8 8h8M8 12h8M8 16h5"/>',
   research: '<path d="M9 3h6M10 3v6L5 18a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3M8 15h8"/>',
+  save: '<path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>',
   help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 4 2c-1 .7-1.5 1.2-1.5 2.5M12 17h.01"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="m12 2 1 2.5 2 .5 2.4-1 2.1 2.1-1 2.4.5 2L22 12l-3 1-.5 2 1 2.4-2.1 2.1-2.4-1-2 .5-1 3-1-3-2-.5-2.4 1-2.1-2.1 1-2.4-.5-2L2 12l3-1 .5-2-1-2.4L6.6 4.5l2.4 1 2-.5L12 2Z"/>',
 };
@@ -147,6 +149,7 @@ function renderShell() {
           <button class="icon-btn" data-modal="hangar" aria-label="航天器组装">${icon('rocket')}<span class="btn-label">组装</span></button>
           <button class="icon-btn" data-modal="missions" aria-label="任务合约">${icon('mission')}<span class="btn-label">合约</span>${badge ? `<span class="badge">${badge}</span>` : ''}</button>
           <button class="icon-btn" data-modal="research" aria-label="科技研发">${icon('research')}<span class="btn-label">研发</span></button>
+          <button class="icon-btn" data-modal="saves" aria-label="存档管理">${icon('save')}<span class="btn-label">存档</span></button>
           <button class="icon-btn" data-modal="help" aria-label="操作指南">${icon('help')}</button>
           <button class="icon-btn" data-modal="settings" aria-label="设置">${icon('settings')}</button>
         </nav>
@@ -212,6 +215,12 @@ function renderShell() {
       </div>
     </div>
 
+    <div class="pause-banner ${flying && paused ? '' : 'is-hidden'}" data-live="pause-banner" role="status">
+      <span>⏸ 仿真已暂停</span>
+      <button class="sketch-btn small primary" data-action="pause">▶ 继续</button>
+      <button class="sketch-btn small" data-modal="saves">存档管理</button>
+    </div>
+
     <div class="hud-row bottom">
       ${flying ? `
         <section class="paper-card flight-panel" aria-label="飞行控制面板">
@@ -221,7 +230,8 @@ function renderShell() {
             <button class="sketch-btn small" data-hold="thrust" aria-label="推进">推</button>
             <button class="sketch-btn small" data-hold="right" aria-label="右转">右</button>
             <button class="sketch-btn small" data-hold="brake" aria-label="逆推制动">刹</button>
-            <div class="warp-group" aria-label="时间倍率">
+            <div class="warp-group" aria-label="暂停与时间倍率">
+              <button class="sketch-btn small pause-btn" data-action="pause" aria-label="暂停或继续" aria-pressed="${paused}" title="暂停/继续 (Esc)">${paused ? '▶' : '⏸'}</button>
               <button class="sketch-btn small" data-action="warp-down" aria-label="降低时间倍率" title="减速 (,)" ${warp <= 1 ? 'disabled' : ''}>‹</button>
               <button class="sketch-btn small warp-readout" data-action="warp-reset" data-live="warp" title="重置为 1× (/)">×${warp}</button>
               <button class="sketch-btn small" data-action="warp-up" aria-label="提高时间倍率" title="加速 (.)">›</button>
@@ -431,7 +441,40 @@ function renderModal() {
         <div class="info-line"><b>03 / 姿态与制动</b><span><span class="kbd">A</span>/<span class="kbd">D</span> 施加反作用轮力矩，<span class="kbd">T</span> 切换 SAS，点击「顺行/逆行」自动对齐速度矢量；<span class="kbd">空格</span> 自动逆推制动。</span></div>
         <div class="info-line"><b>04 / 再入与开伞</b><span>高速再入会产生气动加热；高度降至 5,000 m 以下且空速低于 300 m/s 时按 <span class="kbd">P</span> 展开降落伞平稳着陆后回收。</span></div>
         <div class="info-line"><b>05 / 视角与时间</b><span>滚轮或 <span class="kbd">+</span>/<span class="kbd">-</span> 无缝缩放至整个星系，点击「飞船/母星/卫星/星系」或按 <span class="kbd">M</span> 切换聚焦；<span class="kbd">,</span>/<span class="kbd">.</span>/<span class="kbd">/</span> 平滑调节时间倍率。</span></div>
+        <div class="info-line"><b>06 / 暂停与存档</b><span>飞行中按 <span class="kbd">Esc</span> 或 <span class="kbd">⏸</span> 暂停/继续仿真（暂停时可自由缩放观察星图）；按 <span class="kbd">F5</span> 快速存档、<span class="kbd">F9</span> 快速读档，或在「存档」管理多个槽位并导入/导出 JSON。</span></div>
       </div>`;
+  } else if (modal === 'saves') {
+    title = '存档管理';
+    const slots = game.listSaves();
+    const fmtTime = ts => (ts ? new Date(ts).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '空槽位');
+    const summaryText = sum => {
+      if (!sum) return '尚无保存记录';
+      if (sum.phase === 'hangar') return `整备发射台 · ◈ ${num(sum.credits)} CR · ◇ ${num(sum.science)} SP`;
+      const st = ({ flying: '在轨飞行', landed: '表面着陆', crashed: '失事' })[sum.status] || '飞行中';
+      return `${st} · ${sum.bodyName} · ${formatDist(sum.altitude)} · ◈ ${num(sum.credits)} CR`;
+    };
+    body = `<p>支持快速存档（<span class="kbd">F5</span> 保存 / <span class="kbd">F9</span> 读取）、多槽位切换与本地 JSON 备份导入。</p>
+      <div class="save-toolbar">
+        <button class="sketch-btn small primary" data-save-slot="quick">✎ 快速保存 (F5)</button>
+        <button class="sketch-btn small" data-load-slot="quick" ${slots[0]?.empty ? 'disabled' : ''}>↻ 快速读取 (F9)</button>
+        <button class="sketch-btn small" data-action="export-save">↓ 导出 JSON</button>
+        <button class="sketch-btn small" data-action="import-save">↑ 导入 JSON</button>
+        <input type="file" accept=".json,application/json" data-import-file hidden/>
+      </div>
+      <div class="save-slots">${slots.map(slot => `
+        <div class="save-slot-card ${slot.empty ? 'is-empty' : ''}">
+          <div class="save-slot-head">
+            <strong>${esc(slot.name)}</strong>
+            <time>${esc(fmtTime(slot.savedAt))}</time>
+          </div>
+          <div class="save-slot-summary">${esc(summaryText(slot.summary))}</div>
+          <div class="save-slot-actions">
+            <button class="sketch-btn small" data-save-slot="${slot.id}">保存</button>
+            <button class="sketch-btn small" data-load-slot="${slot.id}" ${slot.empty ? 'disabled' : ''}>读取</button>
+            <button class="sketch-btn small" data-delete-slot="${slot.id}" ${slot.empty ? 'disabled' : ''}>删除</button>
+          </div>
+        </div>
+      `).join('')}</div>`;
   } else if (modal === 'settings') {
     title = '设置与航行日志';
     const logs = (s.log || []).slice(0, 10);
@@ -452,6 +495,31 @@ function renderModal() {
     ${foot ? `<footer class="modalfoot">${foot}</footer>` : ''}
   </section>`;
   modalRoot.append(overlay);
+}
+
+function setPaused(next, { silent = false } = {}) {
+  paused = Boolean(next);
+  const btn = root.querySelector('[data-action="pause"]');
+  if (btn) {
+    btn.textContent = paused ? '▶' : '⏸';
+    btn.setAttribute('aria-pressed', String(paused));
+  }
+  const banner = root.querySelector('[data-live="pause-banner"]');
+  if (banner) {
+    banner.classList.toggle('is-hidden', !(game.state.phase === 'flight' && paused && !modal));
+  }
+  if (!silent) notify(paused ? '仿真已暂停（可自由缩放查看星图）' : '已恢复飞行仿真');
+}
+
+function applyLoadedState(res) {
+  if (res?.message) notify(res.message);
+  if (!res?.ok) return;
+  warp = 1;
+  modal = null;
+  selectedTargetId = null;
+  stage?.clearTrail();
+  paused = game.state.phase === 'flight';
+  renderShell();
 }
 
 function clearHolds() {
@@ -529,13 +597,47 @@ root.addEventListener('click', e => {
     stage?.setFocus(target.dataset.focus, { fit: true });
     return;
   }
+  if (target.dataset.saveSlot) {
+    const res = game.saveSlot(target.dataset.saveSlot);
+    if (res?.message) notify(res.message);
+    if (modal === 'saves') renderModal();
+    return;
+  }
+  if (target.dataset.loadSlot) {
+    applyLoadedState(game.loadSlot(target.dataset.loadSlot));
+    return;
+  }
+  if (target.dataset.deleteSlot) {
+    const res = game.deleteSlot(target.dataset.deleteSlot);
+    if (res?.message) notify(res.message);
+    if (modal === 'saves') renderModal();
+    return;
+  }
   switch (target.dataset.action) {
     case 'launch':
       warp = 1;
+      paused = false;
       modal = null;
       stage?.clearTrail();
       stage?.triggerLaunch();
       act(() => game.launch());
+      break;
+    case 'pause':
+      setPaused(!paused);
+      break;
+    case 'export-save': {
+      const blob = new Blob([game.exportSave()], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `paper-orbit-save-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      notify('已导出 JSON 存档文件');
+      break;
+    }
+    case 'import-save':
+      root.querySelector('[data-import-file]')?.click();
       break;
     case 'collect': {
       const rock = resolvedTarget(game.state);
@@ -557,6 +659,7 @@ root.addEventListener('click', e => {
     case 'terminate':
       if (game.state.ship.status === 'crashed' || confirm('终止任务将报废当前在轨飞船并丢失未回收货物，确定返回发射台吗？')) {
         warp = 1;
+        paused = false;
         stage?.clearTrail();
         act(() => game.terminateMission());
       }
@@ -611,6 +714,11 @@ root.addEventListener('change', e => {
   if (e.target.matches('[data-throttle]')) {
     game.save();
   }
+  if (e.target.matches('[data-import-file]')) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    file.text().then(text => applyLoadedState(game.importSave(text)));
+  }
 });
 
 function setHold(name, on) {
@@ -642,9 +750,25 @@ window.addEventListener('blur', clearHolds);
 
 window.addEventListener('keydown', e => {
   if (e.repeat) return;
-  if (e.key === 'Escape' && modal) {
-    modal = null;
-    renderShell();
+  if (e.key === 'F5') {
+    e.preventDefault();
+    const res = game.saveSlot('quick');
+    if (res?.message) notify(res.message);
+    if (modal === 'saves') renderModal();
+    return;
+  }
+  if (e.key === 'F9') {
+    e.preventDefault();
+    applyLoadedState(game.loadSlot('quick'));
+    return;
+  }
+  if (e.key === 'Escape') {
+    if (modal) {
+      modal = null;
+      renderShell();
+    } else if (game.state.phase === 'flight') {
+      setPaused(!paused);
+    }
     return;
   }
   if (modal || game.state.phase !== 'flight' || e.target.matches('input,textarea,select')) return;
@@ -724,7 +848,7 @@ function frame(now) {
   const dt = Math.min((now - previous) / 1000, 0.1);
   previous = now;
 
-  if (!modal) {
+  if (!modal && !paused) {
     // Safety-clamp high warp in atmosphere or active burn
     const inAtmo = (game.state.flight?.aero?.density || 0) > 0;
     if (inAtmo && warp > 5) {

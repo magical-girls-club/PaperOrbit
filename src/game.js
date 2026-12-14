@@ -66,6 +66,13 @@ export const PHYSICS = Object.freeze({
 });
 
 const SAVE_KEY = 'paper-orbit-save-v4';
+const SLOTS_KEY = 'paper-orbit-slots-v4';
+const SLOT_META = Object.freeze([
+  { id: 'quick', name: '快速存档' },
+  { id: 'slot1', name: '存档位 01' },
+  { id: 'slot2', name: '存档位 02' },
+  { id: 'slot3', name: '存档位 03' },
+]);
 const RESOURCE_VALUES = { iron: 10, ice: 14, crystal: 24 };
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const distance = (a, b = { x: 0, y: 0 }) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -1040,6 +1047,124 @@ export function createGame(options = {}) {
 
   refreshFlight(true);
 
+  let memSlots = {};
+  function readSlotsMap() {
+    if (!storage) return { ...memSlots };
+    try {
+      const parsed = JSON.parse(storage.getItem(SLOTS_KEY) || '{}');
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+  function writeSlotsMap(map) {
+    memSlots = map;
+    if (!storage) return true;
+    try {
+      storage.setItem(SLOTS_KEY, JSON.stringify(map));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  function buildSummary(s) {
+    const tele = s.flight?.telemetry || {};
+    return {
+      phase: s.phase,
+      status: s.ship?.status || 'docked',
+      bodyName: tele.bodyName || '母星 · 苍蓝',
+      altitude: Math.max(0, Math.round(tele.altitude || 0)),
+      credits: s.credits,
+      science: s.science,
+      launches: s.stats?.launches || 0,
+      recovered: s.stats?.recovered || 0,
+    };
+  }
+  function listSaves() {
+    const map = readSlotsMap();
+    return SLOT_META.map(meta => {
+      const entry = map[meta.id];
+      const valid = !!(entry?.state && isValidSave(entry.state));
+      return {
+        id: meta.id,
+        name: meta.name,
+        empty: !valid,
+        label: valid ? (entry.label || '') : '',
+        savedAt: valid ? entry.savedAt : null,
+        summary: valid ? (entry.summary || buildSummary(entry.state)) : null,
+      };
+    });
+  }
+  function saveSlot(slotId = 'quick', label = '') {
+    const meta = SLOT_META.find(m => m.id === slotId);
+    if (!meta) return { ok: false, message: '未找到该存档槽位' };
+    const map = readSlotsMap();
+    const cloned = JSON.parse(JSON.stringify(state));
+    map[slotId] = {
+      id: slotId,
+      label: String(label || '').trim(),
+      savedAt: Date.now(),
+      summary: buildSummary(cloned),
+      state: cloned,
+    };
+    const written = writeSlotsMap(map);
+    save();
+    if (!written) return { ok: false, message: '浏览器存储空间不足，存档失败' };
+    const message = `已保存至「${meta.name}」`;
+    listeners.forEach(fn => fn(state, { ok: true, message }));
+    return { ok: true, message };
+  }
+  function loadSlot(slotId = 'quick') {
+    const meta = SLOT_META.find(m => m.id === slotId);
+    if (!meta) return { ok: false, message: '未找到该存档槽位' };
+    const map = readSlotsMap();
+    const entry = map[slotId];
+    if (!entry?.state || !isValidSave(entry.state)) {
+      return { ok: false, message: `「${meta.name}」没有有效存档` };
+    }
+    state = JSON.parse(JSON.stringify(entry.state));
+    refreshFlight(true);
+    save();
+    const message = `已读取「${meta.name}」`;
+    listeners.forEach(fn => fn(state, { ok: true, message }));
+    return { ok: true, message };
+  }
+  function deleteSlot(slotId) {
+    const meta = SLOT_META.find(m => m.id === slotId);
+    if (!meta) return { ok: false, message: '未找到该存档槽位' };
+    const map = readSlotsMap();
+    delete map[slotId];
+    writeSlotsMap(map);
+    const message = `已删除「${meta.name}」`;
+    listeners.forEach(fn => fn(state, { ok: true, message }));
+    return { ok: true, message };
+  }
+  function exportSave() {
+    return JSON.stringify({
+      format: 'paper-orbit-save',
+      version: 4,
+      exportedAt: Date.now(),
+      state: JSON.parse(JSON.stringify(state)),
+    }, null, 2);
+  }
+  function importSave(jsonText) {
+    try {
+      const parsed = JSON.parse(String(jsonText || ''));
+      const candidate = parsed?.state ?? parsed;
+      if (!isValidSave(candidate)) {
+        return { ok: false, message: '存档文件格式无效，导入失败' };
+      }
+      state = JSON.parse(JSON.stringify(candidate));
+      refreshFlight(true);
+      save();
+      const message = '存档导入成功';
+      listeners.forEach(fn => fn(state, { ok: true, message }));
+      return { ok: true, message };
+    } catch {
+      return { ok: false, message: '存档文件解析失败，导入失败' };
+    }
+  }
+
   return {
     get state() { return state; },
     getStats,
@@ -1053,6 +1178,12 @@ export function createGame(options = {}) {
     separate,
     tick,
     save,
+    listSaves,
+    saveSlot,
+    loadSlot,
+    deleteSlot,
+    exportSave,
+    importSave,
     getTelemetry,
     predictTrajectory,
     sampleSurface,
