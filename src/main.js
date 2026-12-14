@@ -189,7 +189,7 @@ function renderShell() {
           ${flying ? `
             <div class="mini-stats">
               <div><small>参考天体 / 高度</small><strong data-live="altitude">${esc(tele.bodyName || '母星')} · ${formatDist(tele.altitude)}</strong></div>
-              <div><small>速度 / 径向</small><strong data-live="velocity">${num(tele.speed)} / ${num(tele.radialSpeed)} m/s</strong></div>
+              <div><small>相对速度（水平 / 垂直）</small><strong data-live="velocity">${num(tele.speed)} m/s (${num(Math.abs(tele.tangentialSpeed))} / ${num(tele.radialSpeed)})</strong></div>
               <div><small>近拱点 / 远拱点</small><strong data-live="apsides">${formatDist(tele.periapsis)} / ${formatDist(tele.apoapsis)}</strong></div>
               <div><small>轨道状态</small><strong data-live="orbit">${orbitLabel(tele.orbitType)}</strong></div>
             </div>
@@ -295,7 +295,13 @@ function updateHUD(forceDial = false) {
   if (sepButton && s.flight.separated) sepButton.style.display = 'none';
 
   set('altitude', `${tele.bodyName || '母星'} · ${formatDist(tele.altitude)}`);
-  set('velocity', `${num(tele.speed)} / ${num(tele.radialSpeed)} m/s`);
+  set('velocity', `${num(tele.speed)} m/s (${num(Math.abs(tele.tangentialSpeed))} / ${num(tele.radialSpeed)})`);
+  const velEl = root.querySelector('[data-live="velocity"]');
+  if (velEl) {
+    const lowAlt = ship.status === 'flying' && Number.isFinite(tele.altitude) && tele.altitude < 3000;
+    velEl.classList.toggle('vel-safe', lowAlt && tele.speed <= 12);
+    velEl.classList.toggle('vel-fast', lowAlt && tele.speed > 12);
+  }
   set('apsides', `${formatDist(tele.periapsis)} / ${formatDist(tele.apoapsis)}`);
   set('orbit', orbitLabel(tele.orbitType));
   set('fuel', `${ship.fuel.toFixed(1)} / ${ship.maxFuel.toFixed(1)} t`);
@@ -831,7 +837,9 @@ window.addEventListener('keyup', e => {
 let previous = performance.now();
 let wasFlight = game.state.phase === 'flight';
 let previousStatus = game.state.ship.status;
+let previousRefBodyId = game.state.flight?.telemetry?.bodyId || 'home';
 let wasInAtmo = true;
+let wasNearMoon = false;
 let lastHudSync = 0;
 let lastSave = previous;
 
@@ -849,8 +857,11 @@ function frame(now) {
   previous = now;
 
   if (!modal && !paused) {
-    // Safety-clamp high warp in atmosphere or active burn
+    // Safety-clamp high warp in atmosphere or lunar approach
+    const teleNow = game.state.flight?.telemetry;
+    const refId = teleNow?.bodyId || 'home';
     const inAtmo = (game.state.flight?.aero?.density || 0) > 0;
+    const nearMoon = refId === 'moon' && (teleNow?.altitude ?? Infinity) < 15000;
     if (inAtmo && warp > 5) {
       setWarp(5);
     }
@@ -858,7 +869,16 @@ function frame(now) {
       setWarp(1);
       notify('进入大气层，时间倍率已自动降至 1×');
     }
+    if (previousRefBodyId !== 'moon' && refId === 'moon' && warp > 10) {
+      setWarp(1);
+      notify('进入卫星引力范围，时间倍率已自动降至 1×');
+    } else if (!wasNearMoon && nearMoon && warp > 5) {
+      setWarp(1);
+      notify('接近卫星表面，时间倍率已自动降至 1×');
+    }
     wasInAtmo = inAtmo;
+    wasNearMoon = nearMoon;
+    previousRefBodyId = refId;
 
     game.tick(dt * warp, currentInput());
   }

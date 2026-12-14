@@ -151,3 +151,31 @@ test('v4 save restores ephemeris & aero state and rejects malformed data', () =>
   assert.equal(reset.state.phase, 'hangar');
   assert.equal(reset.state.stats.launches, 0);
 });
+
+test('Moon SOI switches at 71 km, trajectory is co-moving, and crash reports Moon-relative H/V speed', () => {
+  const game = flying();
+  const moon = game.state.world.bodies.find(b => b.id === 'moon');
+  // 60 km from Moon center is outside mu/r² equality (45.5 km) but inside Moon SOI (71 km)
+  Object.assign(game.state.ship, {
+    status: 'flying', landedBodyId: null,
+    x: moon.x + 60000, y: moon.y,
+    vx: moon.vx, vy: moon.vy + Math.sqrt(moon.mu / 60000),
+  });
+  const tele = game.getTelemetry();
+  assert.equal(tele.bodyId, 'moon');
+  near(tele.speed, Math.sqrt(moon.mu / 60000), 1e-4);
+
+  const pred = game.predictTrajectory({ duration: 600, step: 30 });
+  assert.equal(pred.refBodyId, 'moon');
+  assert.ok(pred.points.length > 5);
+  near(Math.hypot(pred.points[0].relX, pred.points[0].relY), 60000, 1e-3);
+
+  // High horizontal speed + low vertical speed near Moon surface reports exact Moon-relative breakdown
+  Object.assign(game.state.ship, {
+    x: moon.x, y: moon.y - (moon.radius + PHYSICS.shipRadius + 1),
+    vx: moon.vx + 188, vy: moon.vy + 3,
+  });
+  advance(game, 0.5);
+  assert.equal(game.state.ship.status, 'crashed');
+  assert.match(game.state.lastMessage, /水平 18\d\.\d \/ 垂直/);
+});

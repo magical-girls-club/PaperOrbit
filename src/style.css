@@ -384,6 +384,14 @@ input:focus-visible {
   font: 600 11px var(--font-mono);
 }
 
+.mini-stats strong.vel-safe {
+  color: var(--green);
+}
+
+.mini-stats strong.vel-fast {
+  color: var(--red);
+}
+
 .aero-line {
   margin-top: 7px;
   padding: 4px 7px;

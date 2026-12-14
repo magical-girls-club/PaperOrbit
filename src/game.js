@@ -255,10 +255,14 @@ export function integrateCoast(ship, dt, bodies, futureBodies = bodies, force = 
 /** Osculating two-body orbital telemetry; peri/apoapsis are surface ALTITUDES in metres. */
 export function orbitalTelemetry(ship, bodies) {
   const landed = bodies.find(body => body.id === ship.landedBodyId);
-  const body = landed || bodies.reduce((best, candidate) => {
-    const influence = candidate.mu / Math.max(1, distance(ship, candidate)) ** 2;
-    return !best || influence > best.influence ? { body: candidate, influence } : best;
-  }, null)?.body;
+  let body = landed;
+  if (!body) {
+    body = bodies.find(candidate => {
+      if (candidate.id === 'home') return false;
+      const soi = candidate.soiRadius ?? (candidate.id === 'moon' ? 71000 : 0);
+      return soi > 0 && distance(ship, candidate) <= soi;
+    }) || bodies.find(b => b.id === 'home') || bodies[0];
+  }
   if (!body) return null;
 
   const x = ship.x - body.x;
@@ -315,7 +319,7 @@ function initialState(seed) {
   };
   const moon = {
     id: 'moon', name: '卫星 · 静海', x: 420000, y: 0, vx: 0, vy: Math.sqrt(3.5316e10 / 420000),
-    radius: 16000, mu: 4.1472e8, atmoHeight: 0,
+    radius: 16000, mu: 4.1472e8, atmoHeight: 0, soiRadius: 71000,
     resource: 'crystal', samplesRemaining: 160, orbitRadius: 420000, orbitPhase: -0.55,
   };
   const asteroids = [{
@@ -473,7 +477,7 @@ export function createGame(options = {}) {
       yield: tool.yield,
       deltaV,
       cargoUsed: cargoCount(),
-      speed: Math.hypot(state.ship.vx, state.ship.vy),
+      speed: orbitalTelemetry(state.ship, state.world.bodies)?.speed ?? Math.hypot(state.ship.vx, state.ship.vy),
       acceleration: thrustVac / mass,
       momentOfInertia,
       angularAcceleration: PHYSICS.attitudeTorque / momentOfInertia,
@@ -721,9 +725,11 @@ export function createGame(options = {}) {
 
   function predictTrajectory({ duration, step } = {}) {
     if (state.ship.status !== 'flying') {
-      return { points: [], pePoint: null, apPoint: null, impactPoint: null };
+      return { refBodyId: null, points: [], pePoint: null, apPoint: null, impactPoint: null };
     }
     const tele = getTelemetry();
+    const refBodyId = tele?.bodyId || 'home';
+    const startRef = state.world.bodies.find(b => b.id === refBodyId) || state.world.bodies[0];
     const autoDuration = duration
       ? clamp(Number(duration), 1, 12000)
       : tele?.orbitType === 'elliptic' && tele.period
@@ -734,7 +740,7 @@ export function createGame(options = {}) {
     const sampleStep = step ? clamp(Number(step), 0.2, 60) : autoDuration / 110;
     const ship = { ...state.ship };
     const stats = getStats();
-    const points = [{ x: ship.x, y: ship.y, time: 0 }];
+    const points = [{ x: ship.x, y: ship.y, relX: ship.x - startRef.x, relY: ship.y - startRef.y, time: 0 }];
 
     let time = 0;
     let nextPoint = sampleStep;
@@ -743,7 +749,6 @@ export function createGame(options = {}) {
     let apPoint = null;
     let minR = Infinity;
     let maxR = -Infinity;
-    const refBodyId = tele?.bodyId || 'home';
 
     while (time < autoDuration) {
       const bodies = bodiesAtTime(state.world.bodies, state.world.time + time);
@@ -755,21 +760,23 @@ export function createGame(options = {}) {
       time += h;
 
       const refBody = futureBodies.find(b => b.id === refBodyId) || futureBodies[0];
-      const r = distance(ship, refBody);
-      if (r < minR) { minR = r; pePoint = { x: ship.x, y: ship.y, alt: r - refBody.radius }; }
-      if (r > maxR) { maxR = r; apPoint = { x: ship.x, y: ship.y, alt: r - refBody.radius }; }
+      const relX = ship.x - refBody.x;
+      const relY = ship.y - refBody.y;
+      const r = Math.hypot(relX, relY);
+      if (r < minR) { minR = r; pePoint = { x: ship.x, y: ship.y, relX, relY, alt: r - refBody.radius }; }
+      if (r > maxR) { maxR = r; apPoint = { x: ship.x, y: ship.y, relX, relY, alt: r - refBody.radius }; }
 
       const hit = futureBodies.some(body => distance(ship, body) <= body.radius + PHYSICS.shipRadius);
       if (time + 1e-8 >= nextPoint || hit || time + 1e-8 >= autoDuration) {
-        points.push({ x: ship.x, y: ship.y, time });
+        points.push({ x: ship.x, y: ship.y, relX, relY, time });
         nextPoint += sampleStep;
       }
       if (hit) {
-        impactPoint = { x: ship.x, y: ship.y, time };
+        impactPoint = { x: ship.x, y: ship.y, relX, relY, time };
         break;
       }
     }
-    return { points, pePoint, apPoint, impactPoint };
+    return { refBodyId, points, pePoint, apPoint, impactPoint };
   }
 
   function refreshFlight(forecast = false) {
@@ -791,6 +798,7 @@ export function createGame(options = {}) {
     }
     if (forecast) {
       const pred = predictTrajectory();
+      state.flight.trajectoryBodyId = pred.refBodyId;
       state.flight.trajectory = pred.points;
       state.flight.apsisMarkers = {
         pe: pred.pePoint,
@@ -843,7 +851,11 @@ export function createGame(options = {}) {
 
       const nx = (ship.x - body.x) / Math.max(r, 0.001);
       const ny = (ship.y - body.y) / Math.max(r, 0.001);
-      const relativeSpeed = Math.hypot(ship.vx - body.vx, ship.vy - body.vy);
+      const rvx = ship.vx - body.vx;
+      const rvy = ship.vy - body.vy;
+      const relativeSpeed = Math.hypot(rvx, rvy);
+      const verticalSpeed = rvx * nx + rvy * ny;
+      const horizontalSpeed = Math.abs(rvx * -ny + rvy * nx);
 
       ship.x = body.x + nx * surface;
       ship.y = body.y + ny * surface;
@@ -862,14 +874,14 @@ export function createGame(options = {}) {
         ship.angle = state.flight.landingAngle;
         state.stats.landings++;
         if (body.id === 'moon') state.stats.moonLandings++;
-        result(true, `已在${body.name}安全着陆（${relativeSpeed.toFixed(1)} m/s）；按 E 地表采样，${body.id === 'home' ? '可回收航天器或推进再次起飞' : '朝外推进可再次起飞'}`);
+        result(true, `已在${body.name}安全着陆（相对速度 ${relativeSpeed.toFixed(1)} m/s）；按 E 地表采样，${body.id === 'home' ? '可回收航天器或推进再次起飞' : '朝外推进可再次起飞'}`);
       } else {
         ship.status = 'crashed';
         ship.hull = 0;
         ship.landedBodyId = body.id;
         state.flight.landingAngle = Math.atan2(ny, nx);
         ship.cargo = { iron: 0, ice: 0, crystal: 0 };
-        result(false, `撞击${body.name}：${relativeSpeed.toFixed(1)} m/s 超过 ${PHYSICS.landingSpeed} m/s 安全着陆速度，飞船失事`);
+        result(false, `撞击${body.name}：相对速度 ${relativeSpeed.toFixed(1)} m/s（水平 ${horizontalSpeed.toFixed(1)} / 垂直 ${verticalSpeed.toFixed(1)} m/s），超过 ${PHYSICS.landingSpeed} m/s 安全着陆速度，飞船失事`);
       }
       return true;
     }
@@ -917,8 +929,10 @@ export function createGame(options = {}) {
     if (input.brake) ship.throttle = 0;
 
     const atmoStart = computeAtmosphere(ship, state.world.bodies);
+    const nearSurface = state.world.bodies.some(b => distance(ship, b) - b.radius < 5000);
     const isCoastOnly = ship.status === 'flying'
       && atmoStart.density === 0
+      && !nearSurface
       && turn === 0
       && (momentaryThrust ?? ship.throttle) === 0
       && !input.brake

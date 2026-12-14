@@ -56,6 +56,7 @@ export function createStage(canvas, { onSelectTarget, onFocusChange } = {}) {
   let initialized = false;
 
   const trail = [];
+  let trailBodyId = null;
   const particles = [];
   const popups = [];
   let hoveredRockId = null;
@@ -174,7 +175,7 @@ export function createStage(canvas, { onSelectTarget, onFocusChange } = {}) {
     setFocus('ship', { fit: true });
   }
 
-  function spawnExhaust(ship) {
+  function spawnExhaust(ship, refBody = { vx: 0, vy: 0 }) {
     const backX = ship.x - Math.cos(ship.angle) * 10;
     const backY = ship.y - Math.sin(ship.angle) * 10;
     const spread = (Math.random() - 0.5) * 0.45;
@@ -183,8 +184,8 @@ export function createStage(canvas, { onSelectTarget, onFocusChange } = {}) {
       kind: 'smoke',
       x: backX + (Math.random() - 0.5) * 3,
       y: backY + (Math.random() - 0.5) * 3,
-      vx: -Math.cos(ship.angle + spread) * speed + ship.vx * 0.35,
-      vy: -Math.sin(ship.angle + spread) * speed + ship.vy * 0.35,
+      vx: -Math.cos(ship.angle + spread) * speed + (refBody.vx || 0) + (ship.vx - (refBody.vx || 0)) * 0.35,
+      vy: -Math.sin(ship.angle + spread) * speed + (refBody.vy || 0) + (ship.vy - (refBody.vy || 0)) * 0.35,
       r: 2.8 + Math.random() * 2.5,
       life: 0,
       maxLife: 0.75 + Math.random() * 0.4,
@@ -378,9 +379,11 @@ export function createStage(canvas, { onSelectTarget, onFocusChange } = {}) {
     ctx.restore();
   }
 
-  function drawApsisMarker(pt, label, color, boil) {
+  function drawApsisMarker(pt, label, color, boil, refBody = null) {
     if (!pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.y)) return;
-    const sp = toScreen(pt.x, pt.y);
+    const wx = refBody && Number.isFinite(pt.relX) ? refBody.x + pt.relX : pt.x;
+    const wy = refBody && Number.isFinite(pt.relY) ? refBody.y + pt.relY : pt.y;
+    const sp = toScreen(wx, wy);
     if (sp.x < -30 || sp.x > width + 30 || sp.y < -30 || sp.y > height + 30) return;
     sketchPolygon(ctx, [
       { x: sp.x, y: sp.y - 5 },
@@ -420,20 +423,32 @@ export function createStage(canvas, { onSelectTarget, onFocusChange } = {}) {
       camY = anchor.y + panY + transY;
     }
 
+    const bodies = state.world?.bodies || [];
+    const home = bodies.find(b => b.id === 'home');
+    const moon = bodies.find(b => b.id === 'moon');
+    const activeRefBody = bodies.find(b => b.id === state.flight?.telemetry?.bodyId) || home || { id: 'home', x: 0, y: 0, vx: 0, vy: 0 };
+
     const ship = state.ship;
     if (state.phase === 'flight' && ship) {
+      if (trailBodyId !== activeRefBody.id) {
+        trail.length = 0;
+        lastWorldShip = null;
+        trailBodyId = activeRefBody.id;
+      }
       if (ship.thrusting && ship.status !== 'crashed') {
         exhaustClock += dt;
         if (exhaustClock >= 0.045) {
           exhaustClock = 0;
-          spawnExhaust(ship);
+          spawnExhaust(ship, activeRefBody);
         }
       }
+      const rx = ship.x - activeRefBody.x;
+      const ry = ship.y - activeRefBody.y;
       const minGap = Math.max(8, 10 / camScale);
-      if (!lastWorldShip || Math.hypot(ship.x - lastWorldShip.x, ship.y - lastWorldShip.y) >= minGap) {
-        trail.push({ x: ship.x, y: ship.y });
+      if (!lastWorldShip || Math.hypot(rx - lastWorldShip.rx, ry - lastWorldShip.ry) >= minGap) {
+        trail.push({ rx, ry });
         if (trail.length > 100) trail.shift();
-        lastWorldShip = { x: ship.x, y: ship.y };
+        lastWorldShip = { rx, ry };
       }
     }
 
@@ -486,10 +501,6 @@ export function createStage(canvas, { onSelectTarget, onFocusChange } = {}) {
     }
     ctx.restore();
 
-    const bodies = state.world?.bodies || [];
-    const home = bodies.find(b => b.id === 'home');
-    const moon = bodies.find(b => b.id === 'moon');
-
     // 3. Moon orbit ring, SOI & outer asteroid belt boundary in system view
     if (home && moon) {
       const hPos = toScreen(home.x, home.y);
@@ -508,7 +519,7 @@ export function createStage(canvas, { onSelectTarget, onFocusChange } = {}) {
         }
       }
       const mPos = toScreen(moon.x, moon.y);
-      const soiR = 71000 * camScale;
+      const soiR = (moon.soiRadius || 71000) * camScale;
       if (soiR > 14 && soiR < Math.max(width, height) * 2) {
         sketchCircle(ctx, mPos.x, mPos.y, soiR, {
           color: INK.blue, width: 0.9, dash: [3, 6], roughness: 0.5, seed: 5, boil, alpha: 0.35,
@@ -516,11 +527,11 @@ export function createStage(canvas, { onSelectTarget, onFocusChange } = {}) {
       }
     }
 
-    // 4. Flight trail
+    // 4. Co-moving flight trail
     if (trail.length > 1) {
       for (let i = 1; i < trail.length; i++) {
-        const a = toScreen(trail[i - 1].x, trail[i - 1].y);
-        const b = toScreen(trail[i].x, trail[i].y);
+        const a = toScreen(activeRefBody.x + trail[i - 1].rx, activeRefBody.y + trail[i - 1].ry);
+        const b = toScreen(activeRefBody.x + trail[i].rx, activeRefBody.y + trail[i].ry);
         const alpha = (i / trail.length) * 0.42;
         sketchLine(ctx, a.x, a.y, b.x, b.y, {
           color: INK.graphiteSoft, width: 1.2, roughness: 0.35, seed: i * 5, boil, alpha,
@@ -528,22 +539,29 @@ export function createStage(canvas, { onSelectTarget, onFocusChange } = {}) {
       }
     }
 
-    // 5. Coast trajectory prediction (red-pencil dashed + Pe/Ap + impact X)
+    // 5. Co-moving coast trajectory prediction (red-pencil dashed + Pe/Ap + impact X)
     const trajectory = state.flight?.trajectory || [];
+    const trajRef = bodies.find(b => b.id === (state.flight?.trajectoryBodyId || state.flight?.telemetry?.bodyId)) || home;
     if (state.phase === 'flight' && trajectory.length > 1) {
-      const pts = trajectory.map(p => toScreen(p.x, p.y));
+      const pts = trajectory.map(p => (
+        trajRef && Number.isFinite(p.relX)
+          ? toScreen(trajRef.x + p.relX, trajRef.y + p.relY)
+          : toScreen(p.x, p.y)
+      ));
       sketchPolyline(ctx, pts, {
         color: INK.red, width: 1.35, dash: [6, 6], roughness: 0.4, seed: 77, boil, alpha: 0.78,
       });
       const markers = state.flight?.apsisMarkers || {};
       if (markers.impact) {
-        const ep = toScreen(markers.impact.x, markers.impact.y);
+        const ix = trajRef && Number.isFinite(markers.impact.relX) ? trajRef.x + markers.impact.relX : markers.impact.x;
+        const iy = trajRef && Number.isFinite(markers.impact.relY) ? trajRef.y + markers.impact.relY : markers.impact.y;
+        const ep = toScreen(ix, iy);
         sketchLine(ctx, ep.x - 5, ep.y - 5, ep.x + 5, ep.y + 5, { color: INK.red, width: 1.8, seed: 78, boil });
         sketchLine(ctx, ep.x - 5, ep.y + 5, ep.x + 5, ep.y - 5, { color: INK.red, width: 1.8, seed: 79, boil });
       }
       if (state.flight?.telemetry?.orbitType === 'elliptic') {
-        drawApsisMarker(markers.pe, 'Pe', INK.blue, boil);
-        drawApsisMarker(markers.ap, 'Ap', INK.blue, boil);
+        drawApsisMarker(markers.pe, 'Pe', INK.blue, boil, trajRef);
+        drawApsisMarker(markers.ap, 'Ap', INK.blue, boil, trajRef);
       }
     }
 
@@ -653,7 +671,8 @@ export function createStage(canvas, { onSelectTarget, onFocusChange } = {}) {
       }
 
       if (br > 1400) {
-        if (bp.y - br < height + 80) {
+        const camDist = Math.hypot(camX - body.x, camY - body.y);
+        if (camDist - body.radius < (Math.max(width, height) * 0.9) / camScale + 200) {
           ctx.save();
           ctx.beginPath();
           ctx.arc(bp.x, bp.y, br, 0, Math.PI * 2);
@@ -663,6 +682,45 @@ export function createStage(canvas, { onSelectTarget, onFocusChange } = {}) {
           ctx.lineWidth = 2;
           ctx.stroke();
           ctx.restore();
+
+          // Surface landmarks so horizontal speed has clear visual parallax
+          const angleCenter = Math.atan2(camY - body.y, camX - body.x);
+          const span = Math.min(Math.PI * 0.35, (Math.max(width, height) * 0.72) / br);
+          const pitchM = Math.max(55, Math.round(90 / camScale / 15) * 15);
+          const dTheta = pitchM / body.radius;
+          const i0 = Math.floor((angleCenter - span) / dTheta);
+          const i1 = Math.ceil((angleCenter + span) / dTheta);
+          for (let idx = i0; idx <= i1; idx++) {
+            const theta = idx * dTheta;
+            if (isHome) {
+              const padArc = Math.abs(Math.atan2(Math.sin(theta + Math.PI / 2), Math.cos(theta + Math.PI / 2))) * body.radius;
+              if (padArc < 48) continue;
+            }
+            const h = hash(idx * 37 + (isHome ? 1 : 2));
+            if (h < 0.32) continue;
+            const nx = Math.cos(theta);
+            const ny = Math.sin(theta);
+            const tx = -ny;
+            const ty = nx;
+            const sx = bp.x + nx * br;
+            const sy = bp.y + ny * br;
+            if (sx < -40 || sx > width + 40 || sy < -40 || sy > height + 40) continue;
+            if (!isHome) {
+              // Lunar boulders & small crater rims
+              const sz = 4 + h * 7;
+              sketchPolygon(ctx, [
+                { x: sx - tx * sz, y: sy - ty * sz },
+                { x: sx - tx * sz * 0.4 + nx * sz * 0.55, y: sy - ty * sz * 0.4 + ny * sz * 0.55 },
+                { x: sx + tx * sz * 0.5 + nx * sz * 0.4, y: sy + ty * sz * 0.5 + ny * sz * 0.4 },
+                { x: sx + tx * sz, y: sy + ty * sz },
+              ], { color: INK.guide, fill: INK.paper, width: 1, roughness: 0.4, seed: idx + 900, boil });
+            } else {
+              // Home terrain tufts & pebbles
+              const sz = 3 + h * 4;
+              sketchLine(ctx, sx, sy, sx + nx * sz - tx * sz * 0.5, sy + ny * sz - ty * sz * 0.5, { color: INK.guide, width: 1, seed: idx + 800, boil });
+              sketchLine(ctx, sx, sy, sx + nx * sz * 1.1 + tx * sz * 0.4, sy + ny * sz * 1.1 + ty * sz * 0.4, { color: INK.guide, width: 1, seed: idx + 801, boil });
+            }
+          }
         }
       } else {
         sketchCircle(ctx, bp.x, bp.y, br, {
