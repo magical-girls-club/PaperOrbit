@@ -147,7 +147,7 @@ function renderShell() {
         </div>
         <nav class="nav-tools" aria-label="功能菜单">
           <button class="icon-btn" data-modal="hangar" aria-label="航天器组装">${icon('rocket')}<span class="btn-label">组装</span></button>
-          <button class="icon-btn" data-modal="missions" aria-label="任务合约">${icon('mission')}<span class="btn-label">合约</span>${badge ? `<span class="badge">${badge}</span>` : ''}</button>
+          <button class="icon-btn" data-modal="missions" aria-label="任务合约">${icon('mission')}<span class="btn-label">合约</span><span class="badge" data-live="mission-badge" ${badge ? '' : 'hidden'}>${badge || ''}</span></button>
           <button class="icon-btn" data-modal="research" aria-label="科技研发">${icon('research')}<span class="btn-label">研发</span></button>
           <button class="icon-btn" data-modal="saves" aria-label="存档管理">${icon('save')}<span class="btn-label">存档</span></button>
           <button class="icon-btn" data-modal="help" aria-label="操作指南">${icon('help')}</button>
@@ -198,13 +198,13 @@ function renderShell() {
               <button class="sketch-btn primary wide" data-action="collect">${ship.status === 'landed' ? '◇ 采集地表样本' : '◇ 采集样本'}</button>
               <button class="sketch-btn wide" data-action="chute">${ship.chuteDeployed ? '☂ 降落伞已展开' : '☂ 部署降落伞'}</button>
               <button class="sketch-btn wide" data-action="recover">↓ 回收航天器</button>
-              ${s.research.includes('staging') && !s.flight.separated ? '<button class="sketch-btn wide" data-action="separate">◇ 分离助推级</button>' : ''}
+              <button class="sketch-btn wide" data-action="separate" ${(s.flight.boostersAttached && s.loadout.booster !== 'none') || (s.flight.activeStage === 'lower' && s.loadout.lowerEngine !== 'none') ? '' : 'hidden'}>${s.flight.boostersAttached && s.loadout.booster !== 'none' ? '◇ 分离助推器' : '◇ 级间分离 · 启用上面级'}</button>
               <button class="text-link" data-action="terminate">${ship.status === 'crashed' ? '确认失事 · 返回发射台' : '✕ 终止任务'}</button>
             </div>
           ` : `
             <div class="mini-stats">
-              <div><small>起飞质量 / 推重比</small><strong>${stats.mass.toFixed(1)} t · ${stats.twr.toFixed(2)}</strong></div>
-              <div><small>真空 Δv</small><strong>${num(stats.deltaV)} m/s</strong></div>
+              <div><small>起飞质量 / 推重比</small><strong data-live="hangar-summary">${stats.mass.toFixed(1)} t · ${stats.twr.toFixed(2)}</strong></div>
+              <div><small>真空 Δv</small><strong data-live="hangar-dv">${num(stats.deltaV)} m/s</strong></div>
             </div>
             <div class="action-stack">
               <button class="sketch-btn primary wide" data-action="launch">↗ 发射航天器</button>
@@ -292,7 +292,22 @@ function updateHUD(forceDial = false) {
   if (termButton) termButton.textContent = ship.status === 'crashed' ? '确认失事 · 返回发射台' : '✕ 终止任务';
 
   const sepButton = root.querySelector('[data-action="separate"]');
-  if (sepButton && s.flight.separated) sepButton.style.display = 'none';
+  if (sepButton) {
+    const canDropBooster = Boolean(s.flight.boostersAttached && s.loadout.booster !== 'none');
+    const canDropLower = Boolean(s.flight.activeStage === 'lower' && s.loadout.lowerEngine !== 'none');
+    sepButton.hidden = !(canDropBooster || canDropLower);
+    sepButton.textContent = canDropBooster ? '◇ 分离助推器' : '◇ 级间分离 · 启用上面级';
+  }
+
+  const missionBadge = root.querySelector('[data-live="mission-badge"]');
+  if (missionBadge) {
+    const claimable = claimableCount(s);
+    missionBadge.hidden = claimable === 0;
+    missionBadge.textContent = claimable ? String(claimable) : '';
+  }
+
+  set('hangar-summary', `${stats.mass.toFixed(1)} t · ${stats.twr.toFixed(2)}`);
+  set('hangar-dv', `${num(stats.deltaV)} m/s`);
 
   set('altitude', `${tele.bodyName || '母星'} · ${formatDist(tele.altitude)}`);
   set('velocity', `${num(tele.speed)} m/s (${num(Math.abs(tele.tangentialSpeed))} / ${num(tele.radialSpeed)})`);
@@ -304,7 +319,11 @@ function updateHUD(forceDial = false) {
   }
   set('apsides', `${formatDist(tele.periapsis)} / ${formatDist(tele.apoapsis)}`);
   set('orbit', orbitLabel(tele.orbitType));
-  set('fuel', `${ship.fuel.toFixed(1)} / ${ship.maxFuel.toFixed(1)} t`);
+  const stageParts = [];
+  if (stats.boostersAttached && stats.stageFuel?.booster > 0.05) stageParts.push(`助推 ${stats.stageFuel.booster.toFixed(1)}t`);
+  if (stats.hasLowerStage) stageParts.push(`一级 ${stats.stageFuel.lower.toFixed(1)}t`);
+  const stageSuffix = stageParts.length ? ` (${stageParts.join(' · ')})` : '';
+  set('fuel', `${ship.fuel.toFixed(1)} / ${ship.maxFuel.toFixed(1)} t${stageSuffix}`);
   set('cargo', `${num(stats.cargoUsed)} / ${num(ship.capacity)}`);
   set('hint', `最近矿石 ${formatDist(rock?.distance)}`);
 
@@ -382,6 +401,10 @@ function renderModal() {
         if (res?.message) notify(res.message);
         updateHUD();
         return res;
+      },
+      onResult: res => {
+        if (res?.message) notify(res.message);
+        updateHUD();
       },
       onLaunch: () => {
         warp = 1;
@@ -523,7 +546,13 @@ function applyLoadedState(res) {
   warp = 1;
   modal = null;
   selectedTargetId = null;
+  wasFlight = game.state.phase === 'flight';
+  previousStatus = game.state.ship.status;
+  previousRefBodyId = game.state.flight?.telemetry?.bodyId || 'home';
+  wasInAtmo = (game.state.flight?.aero?.density || 0) > 0;
+  wasNearMoon = game.state.flight?.telemetry?.bodyId === 'moon';
   stage?.clearTrail();
+  stage?.resetView();
   paused = game.state.phase === 'flight';
   renderShell();
 }

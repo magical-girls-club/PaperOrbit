@@ -434,18 +434,30 @@ export function drawShipSketch(ctx, loadout = {}, opts = {}) {
     status = 'flying',
     separated = false,
     hasBooster = false,
+    activeStage = 'upper',
+    boosterFiring = false,
+    miningActive = false,
     boil = 0,
     scale = 1,
   } = opts;
 
   const wide = loadout.cargo === 'large';
   const long = loadout.tank === 'extended';
-  const engineType = loadout.engine || 'sparrow';
+  const upperTanks = Math.max(1, Math.min(3, Math.round(loadout.upperTanks || 1)));
+  const lowerTanks = Math.max(1, Math.min(3, Math.round(loadout.lowerTanks || 1)));
+  const hasLower = activeStage === 'lower' && loadout.lowerEngine && loadout.lowerEngine !== 'none';
+  const engineType = hasLower ? loadout.lowerEngine : (loadout.engine || 'sparrow');
   const toolType = loadout.tool || 'drill';
   const crashed = status === 'crashed';
   const landed = status === 'landed' || status === 'docked';
 
-  const tankLen = long ? 12 : 8.5;
+  const upperSegLen = long ? 8.5 : 6.2;
+  const upperTankLen = upperTanks * upperSegLen;
+  const upperEngX = -5 - upperTankLen;
+  const interstageLen = hasLower ? 4.5 : 0;
+  const lowerSegLen = loadout.lowerTank === 'extended' ? 8.5 : 6.2;
+  const lowerTankLen = hasLower ? lowerTanks * lowerSegLen : 0;
+  const engX = hasLower ? (upperEngX - interstageLen - lowerTankLen) : upperEngX;
   const cargoW = wide ? 6.5 : 4.8;
   const stroke = crashed ? INK.red : INK.graphite;
 
@@ -454,53 +466,58 @@ export function drawShipSketch(ctx, loadout = {}, opts = {}) {
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
-  // Animated pencil exhaust flame (-x direction)
-  if (thrusting && !crashed) {
+  const drawFlame = (baseX, cy, halfW, lenScale = 1) => {
     const power = Math.max(0.3, appliedThrottle || 0.85);
-    const len = (11 + power * 14) + (boil === 1 ? 3.5 : boil === 2 ? -2 : 0);
-    const base = -5 - tankLen - 4;
+    const len = ((11 + power * 14) + (boil === 1 ? 3.5 : boil === 2 ? -2 : 0)) * lenScale;
     ctx.save();
     ctx.fillStyle = 'rgba(207, 74, 58, 0.22)';
     ctx.strokeStyle = INK.red;
-    ctx.lineWidth = 1.4;
+    ctx.lineWidth = 1.3;
     ctx.beginPath();
-    ctx.moveTo(base, -3.2);
-    ctx.lineTo(base - len * 0.55, -5.2 + (boil - 1) * 0.7);
-    ctx.lineTo(base - len, (boil - 1) * 1.1);
-    ctx.lineTo(base - len * 0.55, 5.2 + (boil - 1) * 0.7);
-    ctx.lineTo(base, 3.2);
+    ctx.moveTo(baseX, cy - halfW);
+    ctx.lineTo(baseX - len * 0.55, cy - halfW * 1.55 + (boil - 1) * 0.6);
+    ctx.lineTo(baseX - len, cy + (boil - 1) * 1.0);
+    ctx.lineTo(baseX - len * 0.55, cy + halfW * 1.55 + (boil - 1) * 0.6);
+    ctx.lineTo(baseX, cy + halfW);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
 
-    // Inner ochre core
     ctx.strokeStyle = INK.ochre;
-    ctx.lineWidth = 1.1;
+    ctx.lineWidth = 1.0;
     ctx.beginPath();
-    ctx.moveTo(base, -1.6);
-    ctx.lineTo(base - len * 0.55, 0);
-    ctx.lineTo(base, 1.6);
+    ctx.moveTo(baseX, cy - halfW * 0.5);
+    ctx.lineTo(baseX - len * 0.55, cy);
+    ctx.lineTo(baseX, cy + halfW * 0.5);
     ctx.stroke();
     ctx.restore();
+  };
+
+  // Animated pencil exhaust flame (-x direction)
+  if (thrusting && !crashed) {
+    drawFlame(engX - 4, 0, 3.2, 1);
+    if (hasBooster && boosterFiring) {
+      drawFlame(engX - 2.5, -6.1, 1.8, 0.68);
+      drawFlame(engX - 2.5, 6.1, 1.8, 0.68);
+    }
   }
 
   // Deployed landing legs when landed/docked
   if (landed && !crashed) {
-    const legRoot = -5 - tankLen * 0.65;
+    const legRoot = engX + 3.5;
     sketchLine(ctx, legRoot, -4.5, legRoot - 6.5, -10.5, { color: INK.graphiteSoft, width: 1.25, seed: 81, boil, roughness: 0.4 });
     sketchLine(ctx, legRoot, 4.5, legRoot - 6.5, 10.5, { color: INK.graphiteSoft, width: 1.25, seed: 82, boil, roughness: 0.4 });
     sketchLine(ctx, legRoot - 6.5, -12, legRoot - 6.5, -9, { color: INK.graphiteSoft, width: 1.25, seed: 83, boil, roughness: 0.2 });
     sketchLine(ctx, legRoot - 6.5, 9, legRoot - 6.5, 12, { color: INK.graphiteSoft, width: 1.25, seed: 84, boil, roughness: 0.2 });
   }
 
-  // Engine section (aft of tank)
-  const engX = -5 - tankLen;
+  // Active engine section (aft of active tank)
   if (engineType === 'atlas') {
     sketchPolygon(ctx, [
       { x: engX, y: -4.2 }, { x: engX - 5.2, y: -6.5 },
       { x: engX - 5.2, y: 6.5 }, { x: engX, y: 4.2 },
     ], { color: stroke, fill: INK.paper, width: 1.35, seed: 91, boil, roughness: 0.45 });
-    if (!separated) {
+    if (!separated && !hasBooster) {
       sketchPolygon(ctx, [
         { x: engX + 3, y: -4.5 }, { x: engX - 4, y: -8.5 },
         { x: engX - 4, y: -5.2 }, { x: engX + 3, y: -4.5 },
@@ -523,22 +540,46 @@ export function drawShipSketch(ctx, loadout = {}, opts = {}) {
     ], { color: stroke, fill: INK.paper, width: 1.35, seed: 96, boil, roughness: 0.4 });
   }
 
-  // Fuel tank
-  sketchPolygon(ctx, [
-    { x: -5, y: -4.2 }, { x: engX, y: -4.2 },
-    { x: engX, y: 4.2 }, { x: -5, y: 4.2 },
-  ], { color: stroke, fill: INK.paper, width: 1.35, seed: 97, boil, roughness: 0.45 });
-  sketchLine(ctx, -5 - tankLen * 0.45, -4, -5 - tankLen * 0.45, 4, { color: INK.ochre, width: 1.4, seed: 98, boil, roughness: 0.3 });
-
-  // Side booster pods when staging is researched and not yet separated
-  if (hasBooster && !separated) {
+  // Lower stage tanks & interstage shroud (when activeStage === 'lower')
+  if (hasLower) {
+    const lowerStartX = upperEngX - interstageLen;
     sketchPolygon(ctx, [
-      { x: -4, y: -4.4 }, { x: engX - 1, y: -4.4 },
-      { x: engX - 2, y: -7.2 }, { x: -6, y: -6.8 },
+      { x: upperEngX, y: -4.4 }, { x: lowerStartX, y: -4.4 },
+      { x: lowerStartX, y: 4.4 }, { x: upperEngX, y: 4.4 },
+    ], { color: stroke, fill: INK.paperWarm, width: 1.2, seed: 112, boil, roughness: 0.35 });
+    sketchPolygon(ctx, [
+      { x: lowerStartX, y: -4.2 }, { x: engX, y: -4.2 },
+      { x: engX, y: 4.2 }, { x: lowerStartX, y: 4.2 },
+    ], { color: stroke, fill: INK.paper, width: 1.35, seed: 113, boil, roughness: 0.45 });
+    for (let i = 1; i < lowerTanks; i++) {
+      const sx = lowerStartX - i * lowerSegLen;
+      sketchLine(ctx, sx, -4.1, sx, 4.1, { color: stroke, width: 1.1, seed: 120 + i, boil, roughness: 0.25 });
+    }
+    sketchLine(ctx, lowerStartX - lowerTankLen * 0.5, -4, lowerStartX - lowerTankLen * 0.5, 4, { color: INK.ochre, width: 1.3, seed: 114, boil, roughness: 0.3 });
+  }
+
+  // Upper fuel tank stack
+  sketchPolygon(ctx, [
+    { x: -5, y: -4.2 }, { x: upperEngX, y: -4.2 },
+    { x: upperEngX, y: 4.2 }, { x: -5, y: 4.2 },
+  ], { color: stroke, fill: INK.paper, width: 1.35, seed: 97, boil, roughness: 0.45 });
+  for (let i = 1; i < upperTanks; i++) {
+    const sx = -5 - i * upperSegLen;
+    sketchLine(ctx, sx, -4.1, sx, 4.1, { color: stroke, width: 1.1, seed: 130 + i, boil, roughness: 0.25 });
+  }
+  sketchLine(ctx, -5 - upperTankLen * 0.45, -4, -5 - upperTankLen * 0.45, 4, { color: INK.ochre, width: 1.4, seed: 98, boil, roughness: 0.3 });
+
+  // Side booster pods when attached
+  if (hasBooster) {
+    const bLen = loadout.booster === 'b08' ? 12 : 8.5;
+    const bFront = Math.min(-5, engX + bLen);
+    sketchPolygon(ctx, [
+      { x: bFront, y: -4.5 }, { x: engX, y: -4.5 },
+      { x: engX - 1.5, y: -7.4 }, { x: bFront - 2, y: -6.8 },
     ], { color: stroke, fill: INK.paperWarm, width: 1.15, seed: 108, boil, roughness: 0.35 });
     sketchPolygon(ctx, [
-      { x: -4, y: 4.4 }, { x: engX - 1, y: 4.4 },
-      { x: engX - 2, y: 7.2 }, { x: -6, y: 6.8 },
+      { x: bFront, y: 4.5 }, { x: engX, y: 4.5 },
+      { x: engX - 1.5, y: 7.4 }, { x: bFront - 2, y: 6.8 },
     ], { color: stroke, fill: INK.paperWarm, width: 1.15, seed: 109, boil, roughness: 0.35 });
   }
 
@@ -549,18 +590,23 @@ export function drawShipSketch(ctx, loadout = {}, opts = {}) {
   ], { color: stroke, fill: INK.paperWarm, width: 1.35, seed: 99, boil, roughness: 0.45 });
   sketchLine(ctx, 2, -cargoW + 1.5, -3, cargoW - 1.5, { color: INK.guide, width: 0.85, seed: 100, boil, roughness: 0.3 });
 
-  // Extraction tool on top/side of cargo bay
+  // Internal extraction bay hatch (stowed inside cargo bay; only extends during active mining)
+  sketchPolygon(ctx, [
+    { x: 1.8, y: -2.2 }, { x: -2.8, y: -2.2 },
+    { x: -2.8, y: 2.2 }, { x: 1.8, y: 2.2 },
+  ], { color: stroke, fill: INK.paper, width: 1.0, seed: 101, boil, roughness: 0.25 });
   if (toolType === 'laser') {
-    sketchPolygon(ctx, [
-      { x: 2, y: cargoW }, { x: -3, y: cargoW },
-      { x: -3, y: cargoW + 3.2 }, { x: 2, y: cargoW + 3.2 },
-    ], { color: stroke, fill: INK.paper, width: 1.15, seed: 101, boil, roughness: 0.3 });
-    sketchCircle(ctx, 2.5, cargoW + 1.6, 1.5, { color: INK.blue, fill: 'rgba(45, 104, 158, 0.25)', width: 1, seed: 102, boil });
+    sketchCircle(ctx, -0.5, 0, 1.2, { color: INK.blue, fill: 'rgba(45, 104, 158, 0.35)', width: 1, seed: 102, boil });
+    if (miningActive) {
+      sketchLine(ctx, -0.5, 2.2, -0.5, cargoW + 8, { color: INK.blue, width: 1.4, seed: 115, boil });
+    }
   } else {
-    sketchPolygon(ctx, [
-      { x: 2, y: cargoW }, { x: -3, y: cargoW },
-      { x: -0.5, y: cargoW + 4.8 },
-    ], { color: stroke, fill: INK.paper, width: 1.15, seed: 103, boil, roughness: 0.3 });
+    sketchLine(ctx, -0.5, -1.3, -0.5, 1.3, { color: stroke, width: 1.1, seed: 103, boil });
+    if (miningActive) {
+      sketchPolygon(ctx, [
+        { x: 1, y: cargoW }, { x: -2, y: cargoW }, { x: -0.5, y: cargoW + 5 },
+      ], { color: stroke, fill: INK.paper, width: 1.05, seed: 116, boil });
+    }
   }
 
   // Command capsule nosecone (+x)

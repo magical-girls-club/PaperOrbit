@@ -142,10 +142,10 @@
 
 .hg-tabs {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   border-bottom: 1px solid var(--hg-line);
-  padding: 8px 8px 0;
-  gap: 3px;
+  padding: 8px 6px 0;
+  gap: 2px;
 }
 
 .hg-tab {
@@ -187,6 +187,62 @@
 .hg-catalog-subtitle small {
   font: 9px 'IBM Plex Mono', monospace;
   color: var(--hg-muted);
+}
+
+.hg-subtabs {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+  padding: 0 12px 10px;
+}
+
+.hg-subtab {
+  padding: 6px 4px;
+  border: 1px solid #b5afa0;
+  background: #f8f6ef;
+  font-size: 10px !important;
+  color: var(--hg-muted) !important;
+  text-align: center;
+}
+
+.hg-subtab.is-active {
+  border-color: #cf4a3a;
+  color: #cf4a3a !important;
+  background: #fcf3ef;
+  font-weight: 700;
+}
+
+.hg-stack-control {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0 12px 10px;
+  padding: 8px 10px;
+  border: 1px dashed #b5afa0;
+  background: #fdfcf7;
+  font-size: 11px;
+}
+
+.hg-stepper {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.hg-stepper button {
+  width: 24px;
+  height: 24px;
+  border: 1px solid #242629;
+  background: #f8f6ef;
+  font-weight: 700 !important;
+  display: grid;
+  place-items: center;
+}
+
+.hg-stepper strong {
+  min-width: 34px;
+  text-align: center;
+  font: 600 11px 'IBM Plex Mono', monospace;
 }
 
 .hg-parts-list {
@@ -458,6 +514,17 @@
   fill: rgba(45, 104, 158, 0.18);
 }
 
+.hg-bay-window {
+  fill: #f1ece0;
+  stroke: #8c9097;
+  stroke-dasharray: 3 2;
+}
+
+.hg-interstage {
+  stroke: #6e7278;
+  fill: rgba(244, 241, 231, 0.55);
+}
+
 .hg-callout {
   stroke: #8c9097;
   stroke-width: 0.8;
@@ -504,7 +571,7 @@
 
 .hg-assembly-strip {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   border-top: 1px solid var(--hg-line);
   min-height: 48px;
 }
@@ -854,8 +921,8 @@
   .hg-assembly-strip button { padding: 8px 2px; font-size: 8px !important; }
   .hg-catalog { border-right: 0; border-top: 1.5px solid #242629; }
   .hg-catalog > .hg-section-heading { display: none; }
-  .hg-tabs { padding: 4px 10px 0; }
-  .hg-tab { min-height: 44px; flex-direction: row; justify-content: center; gap: 5px; font-size: 10px !important; padding: 8px 2px; }
+  .hg-tabs { padding: 4px 6px 0; }
+  .hg-tab { min-height: 46px; flex-direction: column; justify-content: center; gap: 3px; font-size: 9px !important; padding: 6px 1px; }
   .hg-tab svg { width: 16px; height: 16px; }
   .hg-catalog-subtitle { padding: 10px 14px 8px; }
   .hg-parts-list { display: flex; overflow-x: auto; gap: 8px; padding: 0 12px 12px; scroll-snap-type: x proximity; }

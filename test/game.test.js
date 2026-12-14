@@ -46,16 +46,82 @@ test('launchpad liftoff, climb past 1 km, landing, recovery, claim, research and
 test('staging separation sheds booster mass and spawns dynamic ballistic debris', () => {
   const game = createGame({ storage: null });
   game.state.science = 50;
+  game.state.credits = 1200;
   assert.equal(game.research('staging').ok, true);
+  assert.equal(game.equip('booster', 'b04').ok, true);
   game.launch();
   const withBoosterMass = game.getStats().mass;
   advance(game, 6, { thrust: 1 });
   assert.equal(game.separate().ok, true);
   assert.ok(game.getStats().mass < withBoosterMass);
-  assert.equal(game.state.debris.length, 1);
+  assert.equal(game.state.debris.length, 2);
   const d0 = { ...game.state.debris[0] };
   advance(game, 1);
   assert.notEqual(game.state.debris[0]?.y, d0.y);
+});
+
+test('multi-stage rocket supports stacked tanks, lower stage engine, and sequential separation', () => {
+  const game = createGame({ storage: null });
+  game.state.science = 100;
+  game.state.credits = 2000;
+  assert.equal(game.research('propulsion').ok, true);
+  assert.equal(game.research('staging').ok, true);
+  assert.equal(game.setTankStack('upper', 2).ok, true);
+  assert.equal(game.equip('lowerEngine', 'atlas').ok, true);
+  assert.equal(game.equip('lowerTank', 'extended').ok, true);
+  assert.equal(game.setTankStack('lower', 2).ok, true);
+  assert.equal(game.equip('booster', 'b08').ok, true);
+
+  const stats = game.getStats();
+  assert.equal(stats.upperTanks, 2);
+  assert.equal(stats.lowerTanks, 2);
+  assert.equal(stats.hasLowerStage, true);
+  assert.equal(stats.boostersAttached, true);
+  assert.equal(stats.stageMaxFuel.upper, 20);
+  assert.equal(stats.stageMaxFuel.lower, 36);
+  assert.equal(stats.stageMaxFuel.booster, 8);
+  assert.ok(stats.deltaV > 4000, `expected high multi-stage dv, got ${stats.deltaV}`);
+
+  game.launch();
+  assert.equal(game.state.flight.activeStage, 'lower');
+  assert.equal(game.state.flight.boostersAttached, true);
+  advance(game, 4, { thrust: 1 });
+  assert.ok(game.state.ship.stageFuel.booster < 8);
+  assert.ok(game.state.ship.stageFuel.lower < 36);
+  assert.equal(game.state.ship.stageFuel.upper, 20);
+
+  // First separation drops boosters (2 debris)
+  assert.equal(game.separate().ok, true);
+  assert.equal(game.state.flight.boostersAttached, false);
+  assert.equal(game.state.flight.activeStage, 'lower');
+  assert.equal(game.state.debris.length, 2);
+
+  // Second separation drops lower stage (1 more debris) and activates upper stage
+  assert.equal(game.separate().ok, true);
+  assert.equal(game.state.flight.activeStage, 'upper');
+  assert.equal(game.state.debris.length, 3);
+  assert.equal(game.state.ship.fuel, 20);
+});
+
+test('save/load reconciles cargo capacity and preserves mission stats', () => {
+  const save = storage();
+  const game = createGame({ storage: save });
+  game.state.science = 50;
+  game.state.credits = 1000;
+  assert.equal(game.research('logistics').ok, true);
+  assert.equal(game.equip('cargo', 'large').ok, true);
+  assert.equal(game.state.ship.capacity, 65);
+  game.state.stats.maxAltitude = 1500;
+  assert.equal(game.saveSlot('slot1').ok, true);
+
+  // Simulate a stale capacity mismatch in saved slot and reload
+  const raw = JSON.parse(save.getItem('paper-orbit-slots-v4'));
+  raw.slot1.state.ship.capacity = 30;
+  save.setItem('paper-orbit-slots-v4', JSON.stringify(raw));
+
+  assert.equal(game.loadSlot('slot1').ok, true);
+  assert.equal(game.state.ship.capacity, 65);
+  assert.equal(game.state.stats.maxAltitude, 1500);
 });
 
 test('multi-slot save/load isolation, delete, and JSON export/import round-trip', () => {

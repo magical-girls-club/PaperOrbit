@@ -819,9 +819,13 @@ export function createStage(canvas, { onSelectTarget, onFocusChange } = {}) {
     if (ship) {
       const sp = toScreen(ship.x, ship.y);
       const shipScale = Math.max(0.75, Math.min(1.5, 0.75 + camScale * 0.35));
-      const hasBooster = state.phase === 'hangar'
-        ? state.research.includes('staging')
-        : (state.research.includes('staging') && !state.flight?.separated);
+      const hasBooster = Boolean(state.loadout?.booster && state.loadout.booster !== 'none')
+        && (state.phase === 'hangar' || Boolean(state.flight?.boostersAttached));
+      const activeStage = state.phase === 'hangar'
+        ? (state.loadout?.lowerEngine && state.loadout.lowerEngine !== 'none' ? 'lower' : 'upper')
+        : (state.flight?.activeStage || 'upper');
+      const boosterFiring = hasBooster && (state.phase === 'hangar' || (ship.stageFuel?.booster ?? 0) > 1e-6);
+      const miningActive = (state.flight?.miningCooldown || 0) > 0.35;
 
       if (camScale < 0.02) {
         sketchCircle(ctx, sp.x, sp.y, 14, {
@@ -844,6 +848,9 @@ export function createStage(canvas, { onSelectTarget, onFocusChange } = {}) {
         status: ship.status,
         separated: state.flight?.separated,
         hasBooster,
+        activeStage,
+        boosterFiring,
+        miningActive,
         boil,
         scale: shipScale,
       });

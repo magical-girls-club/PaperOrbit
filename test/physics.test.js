@@ -69,7 +69,10 @@ test('atmosphere density tapers to vacuum at 12 km and produces drag + weatherva
 
 test('parachute deploys below 5 km / 300 m/s and slows descent under 12 m/s', () => {
   const game = flying();
-  Object.assign(game.state.ship, { status: 'flying', landedBodyId: null, x: 0, y: -62500, vx: 0, vy: 90, angle: -Math.PI / 2, fuel: 0 });
+  Object.assign(game.state.ship, {
+    status: 'flying', landedBodyId: null, x: 0, y: -62500, vx: 0, vy: 90, angle: -Math.PI / 2,
+    fuel: 0, stageFuel: { upper: 0, lower: 0, booster: 0 },
+  });
   assert.equal(game.deployChute().ok, true);
   assert.equal(game.state.ship.chuteDeployed, true);
   advance(game, 25);
@@ -130,7 +133,7 @@ test('high-speed impact destroys cargo; recover requires Home landing; terminate
   assert.equal(game.state.stats.terminated, 1);
 });
 
-test('v4 save restores ephemeris & aero state and rejects malformed data', () => {
+test('v5 save restores ephemeris & aero state, migrates v4 saves, and rejects malformed data', () => {
   const data = new Map();
   const storage = { getItem: key => data.get(key), setItem: (key, value) => data.set(key, value) };
   const game = createGame({ storage });
@@ -138,7 +141,7 @@ test('v4 save restores ephemeris & aero state and rejects malformed data', () =>
   game.collect();
   game.save();
   const restored = createGame({ storage });
-  assert.equal(restored.state.version, 4);
+  assert.equal(restored.state.version, 5);
   assert.equal(restored.state.ship.status, 'landed');
   assert.equal(restored.state.ship.cargo.iron, 8);
   assert.equal(restored.recover().ok, true);
