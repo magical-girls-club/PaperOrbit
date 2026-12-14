@@ -56,6 +56,7 @@ export function renderFlightInstruments(container, state) {
 export function flightDeck(state) {
   const pct = Math.round((state.ship.throttle || 0) * 100);
   const sasOn = state.ship.sas !== false;
+  const mode = state.ship.sasMode || (sasOn ? 'damp' : 'off');
   return `<section class="flight-deck" aria-label="手动飞行控制台">
     <div class="attitude-dial" data-instruments></div>
     <div class="manual-settings">
@@ -69,8 +70,10 @@ export function flightDeck(state) {
         <input data-throttle type="range" min="0" max="100" step="1" value="${pct}" aria-label="持续油门"/>
       </label>
       <div class="manual-buttons">
-        <button class="sketch-btn small" data-action="cut-throttle">X 切断油门</button>
+        <button class="sketch-btn small" data-action="cut-throttle">X 切断</button>
         <button class="sketch-btn small" data-action="sas" aria-pressed="${sasOn}">${sasOn ? 'SAS 开' : 'SAS 关'}</button>
+        <button class="sketch-btn small" data-sas-mode="prograde" aria-pressed="${mode === 'prograde'}">顺行</button>
+        <button class="sketch-btn small" data-sas-mode="retrograde" aria-pressed="${mode === 'retrograde'}">逆行</button>
       </div>
       <div class="attitude-readouts">
         <span>实际 <b data-live="actual-throttle">0%</b></span>

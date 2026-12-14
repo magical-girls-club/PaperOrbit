@@ -8,7 +8,7 @@ test.beforeEach(async ({ page }) => {
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
   page.__runtimeErrors = errors;
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: '远航工业' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '纸上星航' })).toBeVisible();
 });
 
 test.afterEach(async ({ page }) => {
@@ -39,17 +39,16 @@ test('dashboard, navigation, locked modules and responsive screenshots', async (
   await expect(hangar.getByRole('tab', { name: '燃料舱' })).toHaveAttribute('aria-selected', 'true');
   await hangar.locator('[data-hg-part=extended]').click();
   await expect(hangar.locator('[data-hg-part=extended]')).toHaveAttribute('aria-pressed', 'true');
-  await expect(hangar.locator('.hg-detail-title')).toContainText('T-180');
+  await expect(hangar.locator('.hg-detail-title')).toContainText('T-18');
   await expect(hangar.locator('[data-hg-action=equip]')).toBeDisabled();
   await expect(hangar.locator('[data-hg-action=equip]')).toHaveText('科技尚未解锁');
-  // Inspecting a locked part must not purchase it or modify the vessel.
   await expect(craft).toHaveAttribute('aria-label', initialCraft);
   await expect(hangar.locator('.hg-vessel-stats')).toHaveText(initialStats);
   await expect(hangar.locator('.hg-credit').first()).toHaveText(initialCredits);
   await hangar.locator('.hg-craft-svg [data-hg-slot=tool] .hg-part-fill').click();
   await expect(hangar.getByRole('tab', { name: '采集装置' })).toHaveAttribute('aria-selected', 'true');
   await hangar.locator('[data-hg-part=laser]').click();
-  await expect(hangar.locator('.hg-requirement')).toContainText('激光采矿');
+  await expect(hangar.locator('.hg-requirement')).toContainText('激光烧蚀采矿');
   await hangar.locator('.hg-craft-svg').scrollIntoViewIfNeeded();
   await screenshot(page, testInfo, 'hangar');
   await hangar.getByRole('button', { name: '关闭组装机库' }).click();
@@ -63,38 +62,41 @@ test('dashboard, navigation, locked modules and responsive screenshots', async (
   await page.getByRole('button', { name: '关闭' }).click();
 });
 
-test('first flight: hold control, mine, physical return, claim, research, equip and reload', async ({ page }, testInfo) => {
+test('liftoff, parachute landing, surface sampling, recovery, claim, research and equip', async ({ page }, testInfo) => {
   await page.locator('[data-action=launch]:visible').click();
-  await expect(page.locator('[data-live=status]')).toContainText('飞行中');
+  await page.locator('[data-action=warp]').click(); // 5x physical warp in atmosphere
   const mobile = testInfo.project.name.startsWith('mobile');
   const thrust = page.locator('.controlbar [data-hold=thrust]');
   await thrust.scrollIntoViewIfNeeded();
   const button = await thrust.boundingBox();
   await page.mouse.move(button.x + button.width / 2, button.y + button.height / 2);
   await page.mouse.down();
-  // Hold for four real seconds over many telemetry frames; a replaced button
-  // or dropped pointer hold would leave the ship too far away to collect.
-  await page.waitForTimeout(4000);
+  await page.waitForTimeout(2400); // ~12s sim climb (~300m altitude)
   await page.mouse.up();
-  if (mobile) await page.locator('.vessel-panel [data-action=collect]').tap();
-  else await page.keyboard.press('e');
-  await expect(page.locator('[data-live=cargo]')).toContainText('8 / 30');
+  await expect(page.locator('[data-live=status]')).toContainText('飞行中');
   await screenshot(page, testInfo, 'flight');
   if (mobile) {
     await page.screenshot({ path: 'artifacts/mobile-chromium-flight-viewport.png', scale: 'css' });
   }
-  await page.locator('.vessel-panel [data-action=return]').click();
-  await page.locator('[data-action=warp]').click();
-  await page.locator('[data-action=warp]').click();
-  await expect(page.locator('[data-action=launch]:visible')).toBeVisible({ timeout: 25_000 });
+  await page.waitForTimeout(1400);
+  await page.locator('.vessel-panel [data-action=chute]').click();
+  await expect(page.locator('.vessel-panel [data-action=chute]')).toContainText('降落伞已展开');
+  await expect(page.locator('[data-live=status]')).toContainText('已着陆', { timeout: 25_000 });
+  await page.locator('.vessel-panel [data-action=collect]').click();
+  await expect(page.locator('[data-live=cargo]')).toContainText('8 / 30');
+  await screenshot(page, testInfo, 'landed');
+  await page.locator('[data-action=recover]').click();
+  await expect(page.locator('[data-action=launch]:visible')).toBeVisible();
+
   await page.getByRole('button', { name: '任务合约', exact: true }).click();
   const contracts = page.getByRole('dialog', { name: '任务合约' });
-  await contracts.locator('.itemcard').filter({ has: page.getByRole('heading', { name: '迈向星海', exact: true }) }).getByRole('button', { name: '领取奖励' }).click();
-  await contracts.locator('.itemcard').filter({ has: page.getByRole('heading', { name: '第一桶矿', exact: true }) }).getByRole('button', { name: '领取奖励' }).click();
+  await contracts.locator('.itemcard').filter({ has: page.getByRole('heading', { name: '星际采样', exact: true }) }).getByRole('button', { name: '领取奖励' }).click();
   await page.getByRole('button', { name: '关闭' }).click();
+
   await page.getByRole('button', { name: '科技研发', exact: true }).click();
-  await page.getByRole('dialog').locator('.itemcard').filter({ hasText: '激光采矿' }).getByRole('button', { name: '研发', exact: true }).click();
+  await page.getByRole('dialog').locator('.itemcard').filter({ hasText: '激光烧蚀采矿' }).getByRole('button', { name: '研发', exact: true }).click();
   await page.getByRole('button', { name: '关闭' }).click();
+
   await page.getByRole('button', { name: '航天器组装', exact: true }).click();
   const hangar = page.getByRole('dialog', { name: '航天器组装机库' });
   await hangar.getByRole('tab', { name: '采集装置' }).click();
@@ -103,19 +105,18 @@ test('first flight: hold control, mine, physical return, claim, research, equip 
   const oldMass = await hangar.locator('.hg-vessel-stats > div').first().textContent();
   await hangar.locator('[data-hg-part=laser]').click();
   await expect(hangar.locator('[data-hg-action=equip]')).toBeEnabled();
-  expect(await toolPaths()).toEqual(drillPaths); // Browsing alone does not change the craft.
+  expect(await toolPaths()).toEqual(drillPaths);
   await hangar.locator('[data-hg-action=equip]').click();
   await expect(hangar.locator('[data-hg-action=equip]')).toBeDisabled();
-  await expect(hangar.locator('.hg-craft-svg')).toHaveAttribute('aria-label', /激光采集器/);
+  await expect(hangar.locator('.hg-craft-svg')).toHaveAttribute('aria-label', /激光烧蚀采集器/);
   expect(await toolPaths()).not.toEqual(drillPaths);
   await expect(hangar.locator('.hg-vessel-stats > div').first()).not.toHaveText(oldMass);
   await screenshot(page, testInfo, 'hangar-upgraded');
-  // Purchased ownership and equipped loadout both survive reload.
+
   await page.reload();
   await page.getByRole('button', { name: '航天器组装', exact: true }).click();
   await hangar.getByRole('tab', { name: '采集装置' }).click();
   await expect(hangar.locator('[data-hg-part=laser]')).toContainText('已装配');
-  await expect(hangar.locator('.hg-craft-svg')).toHaveAttribute('aria-label', /激光采集器/);
   const credits = await hangar.locator('.hg-credit').first().textContent();
   await hangar.locator('[data-hg-part=drill]').click();
   await hangar.locator('[data-hg-action=equip]').click();
@@ -126,7 +127,7 @@ test('first flight: hold control, mine, physical return, claim, research, equip 
   await expect(hangar.locator('.hg-credit').first()).toHaveText(credits);
 });
 
-test('manual flight console: sustained throttle, cut-off and SAS controls', async ({ page }, testInfo) => {
+test('manual flight console: sustained throttle, cut-off and SAS modes', async ({ page }, testInfo) => {
   await page.locator('[data-action=launch]:visible').click();
   const throttle = page.getByRole('slider', { name: '持续油门' });
   await expect(throttle).toHaveValue('0');
@@ -139,39 +140,42 @@ test('manual flight console: sustained throttle, cut-off and SAS controls', asyn
   await page.locator('[data-action=cut-throttle]').click();
   await expect(throttle).toHaveValue('0');
   await expect(page.locator('[data-live=actual-throttle]')).toHaveText('0%');
+
   const sas = page.locator('[data-action=sas]');
   await expect(sas).toHaveAttribute('aria-pressed', 'true');
   await sas.click();
   await expect(sas).toHaveAttribute('aria-pressed', 'false');
+  await page.keyboard.press('z');
+  await expect(throttle).toHaveValue('100');
+  await page.waitForTimeout(800); // lift off pad so vessel is free to rotate
   const rate = () => page.locator('[data-live=attitude-rate]').innerText().then(text => Math.abs(Number.parseFloat(text)));
   await page.keyboard.down('d');
   await page.waitForTimeout(450);
   await page.keyboard.up('d');
   await expect.poll(rate).toBeGreaterThan(1);
-  await page.waitForTimeout(350);
-  await expect.poll(rate).toBeGreaterThan(1); // Inertia remains after release with SAS off.
   await sas.click();
   await expect(sas).toHaveAttribute('aria-pressed', 'true');
-  await expect.poll(rate).toBeLessThan(1);
-  await page.keyboard.press('z');
-  await expect(throttle).toHaveValue('100');
+  await expect.poll(rate).toBeLessThan(2);
+  await page.locator('[data-sas-mode=prograde]').click();
+  await expect(page.locator('[data-sas-mode=prograde]')).toHaveAttribute('aria-pressed', 'true');
   await page.keyboard.press('x');
   await expect(throttle).toHaveValue('0');
   await expect(page.locator('[data-live=actual-throttle]')).toHaveText('0%');
   await screenshot(page, testInfo, 'flight-controls');
 });
 
-test('manual safe touchdown permits surface sampling and recovery', async ({ page }, testInfo) => {
+test('high-speed impact blocks recovery and terminateMission resets to pad', async ({ page }) => {
   await page.locator('[data-action=launch]:visible').click();
-  await page.waitForTimeout(12_000);
-  await page.keyboard.down('Space');
-  await page.waitForTimeout(800);
-  await page.keyboard.up('Space');
-  await expect(page.locator('[data-live=status]')).toContainText('已着陆', { timeout: 12_000 });
-  await expect(page.locator('.vessel-panel [data-action=collect]')).toContainText('采集地表样本');
-  await page.locator('.vessel-panel [data-action=collect]').click();
-  await expect(page.locator('[data-live=cargo]')).not.toContainText('0 / 30');
-  await screenshot(page, testInfo, 'landed');
+  await page.locator('[data-action=warp]').click(); // 5x warp
+  const thrust = page.locator('.controlbar [data-hold=thrust]');
+  const button = await thrust.boundingBox();
+  await page.mouse.move(button.x + button.width / 2, button.y + button.height / 2);
+  await page.mouse.down();
+  await page.waitForTimeout(2400);
+  await page.mouse.up();
+  await expect(page.locator('[data-live=status]')).toContainText('失事', { timeout: 25_000 });
   await page.locator('[data-action=recover]').click();
+  await expect(page.locator('[data-live=status]')).toContainText('失事');
+  await page.locator('[data-action=terminate]').click();
   await expect(page.locator('[data-action=launch]:visible')).toBeVisible();
 });

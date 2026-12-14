@@ -22,22 +22,25 @@ const glyphs = {
 const icon = (slot, size = 24) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${glyphs[slot]}</svg>`;
 const partFor = (game, slot) => MODULES[slot].find(item => item.id === game.state.loadout[slot]) || MODULES[slot][0];
 const partMetric = item => item.thrust
-  ? `${number(item.thrust)} kN 推力`
+  ? `${number(item.thrust)} kN · Isp ${item.ispVac}s`
   : item.fuel
-    ? `${item.fuel} 单位燃料`
+    ? `${item.fuel} t 推进剂`
     : item.capacity
       ? `${item.capacity} 单位容量`
       : `${item.yield} 单位 / 次`;
 
-function computePreviewStats(loadout, slot, candidateId) {
+function computePreviewStats(loadout, slot, candidateId, hasStaging = false) {
   const next = { ...loadout, [slot]: candidateId };
   const parts = Object.entries(next).map(([s, id]) => MODULES[s].find(m => m.id === id) || MODULES[s][0]);
-  const mass = parts.reduce((sum, m) => sum + m.mass, 18);
-  const thrust = parts[0].thrust;
-  const fuel = parts[1].fuel;
+  const dryMass = PHYSICS.podDryMass + parts.reduce((sum, m) => sum + m.mass, 0) + (hasStaging ? PHYSICS.boosterDryMass : 0);
+  const fuel = parts[1].fuel + (hasStaging ? PHYSICS.boosterFuel : 0);
+  const mass = dryMass + fuel;
+  const thrust = parts[0].thrust + (hasStaging ? PHYSICS.boosterThrustVac : 0);
+  const thrustSL = parts[0].thrustSL + (hasStaging ? PHYSICS.boosterThrustSL : 0);
   const capacity = parts[2].capacity;
-  const deltaV = (thrust / mass) * (fuel / PHYSICS.fuelRate);
-  return { mass, thrust, fuel, capacity, deltaV };
+  const deltaV = parts[0].ispVac * PHYSICS.g0 * Math.log(mass / dryMass);
+  const twr = thrustSL / (mass * PHYSICS.g0);
+  return { mass, thrust, thrustSL, twr, fuel, capacity, deltaV };
 }
 
 function formatDelta(diff, unit = '', decimals = 0) {
@@ -119,9 +122,9 @@ export function renderCraftSVG(loadout, activeSlot = 'engine', previewPart = nul
     <path class="hg-centerline" d="M250 30v392M80 404h340"/>
     <g class="hg-dimension">
       <path d="M167 90h-14v302h14m-21-302h14m-14 302h14"/>
-      <text x="141" y="252" transform="rotate(-90 141 252)">SCAVENGER / MK. I</text>
+      <text x="141" y="252" transform="rotate(-90 141 252)">PAPER ORBIT / MK. I</text>
       <path d="M210 65h80m-80-5v10m80-10v10"/>
-      <text x="250" y="54" text-anchor="middle">结构草图 · 非比例</text>
+      <text x="250" y="54" text-anchor="middle">总装草图 · MK.I</text>
     </g>
     <g class="hg-capsule">
       <path class="hg-part-fill" d="M217 136v-21l17-25h32l17 25v21z"/>
@@ -184,8 +187,8 @@ export function mountHangar(container, { game, onEquip, onLaunch, onResearch, on
     const insufficient = !owned && state.credits < selected.cost;
     const tech = RESEARCH.find(item => item.id === selected.requires);
 
-    const preview = !equipped ? computePreviewStats(state.loadout, slot, selected.id) : null;
-    const dMass = preview ? formatDelta(preview.mass - stats.dryMass, 't', 1) : '';
+    const preview = !equipped ? computePreviewStats(state.loadout, slot, selected.id, state.research.includes('staging')) : null;
+    const dMass = preview ? formatDelta(preview.mass - stats.mass, 't', 1) : '';
     const dThrust = preview ? formatDelta(preview.thrust - stats.thrust, 'kN') : '';
     const dDv = preview ? formatDelta(preview.deltaV - stats.deltaV, 'm/s') : '';
     const dCap = preview ? formatDelta(preview.capacity - stats.capacity, '单位') : '';
@@ -193,7 +196,7 @@ export function mountHangar(container, { game, onEquip, onLaunch, onResearch, on
     container.innerHTML = `<div class="hg-workspace">
       <header class="hg-header">
         <div>
-          <span class="hg-kicker">VEHICLE ASSEMBLY SKETCH / 01</span>
+          <span class="hg-kicker">PAPER ORBIT / VAB</span>
           <h2>航天器组装草图 <span>VAB</span></h2>
         </div>
         <div class="hg-header-right">
@@ -229,7 +232,7 @@ export function mountHangar(container, { game, onEquip, onLaunch, onResearch, on
         </aside>
         <section class="hg-stage" aria-label="航天器装配工作区">
           <div class="hg-stage-top">
-            <div><span class="hg-kicker">SCAVENGER MK. I</span><h3>拾荒者 01 <span>工程草图</span></h3></div>
+            <div><span class="hg-kicker">SKETCH MK. I</span><h3>草图一号 <span>工程草图</span></h3></div>
             <span class="hg-view-tag">蓝线 = 预览轮廓</span>
           </div>
           <div class="hg-blueprint">${renderCraftSVG(state.loadout, slot, equipped ? null : selected)}</div>
@@ -249,7 +252,8 @@ export function mountHangar(container, { game, onEquip, onLaunch, onResearch, on
           <p class="hg-description">${escape(selected.description)}</p>
           <dl class="hg-part-stats">
             <div><dt>部件质量</dt><dd>${selected.mass} <small>t</small></dd></div>
-            <div><dt>${slot === 'engine' ? '额定推力' : slot === 'tank' ? '燃料储量' : slot === 'cargo' ? '储存容量' : '采集效率'}</dt><dd>${slot === 'engine' ? number(selected.thrust) : slot === 'tank' ? selected.fuel : slot === 'cargo' ? selected.capacity : selected.yield}<small> ${slot === 'engine' ? 'kN' : slot === 'tool' ? '单位 / 次' : '单位'}</small></dd></div>
+            <div><dt>${slot === 'engine' ? '真空 / 海平面推力' : slot === 'tank' ? '推进剂质量' : slot === 'cargo' ? '储存容量' : '采集效率'}</dt><dd>${slot === 'engine' ? `${number(selected.thrust)} / ${number(selected.thrustSL)}` : slot === 'tank' ? selected.fuel : slot === 'cargo' ? selected.capacity : selected.yield}<small> ${slot === 'engine' ? 'kN' : slot === 'tank' ? 't' : slot === 'tool' ? '单位 / 次' : '单位'}</small></dd></div>
+            ${slot === 'engine' ? `<div><dt>真空 / 海平面比冲</dt><dd>${selected.ispVac} / ${selected.ispSL} <small>s</small></dd></div>` : ''}
             <div><dt>采购费用</dt><dd>${owned ? '已拥有' : `${number(selected.cost)} CR`}</dd></div>
           </dl>
           ${[dMass && `质量 ${dMass}`, dThrust && `推力 ${dThrust}`, dDv && `Δv ${dDv}`, dCap && `货舱 ${dCap}`].filter(Boolean).length ? `<div class="hg-preview-deltas"><span>装配后变化：</span>${[dMass && `质量 ${dMass}`, dThrust && `推力 ${dThrust}`, dDv && `Δv ${dDv}`, dCap && `货舱 ${dCap}`].filter(Boolean).map(t => `<em class="hg-delta">${t}</em>`).join('')}</div>` : ''}
@@ -266,9 +270,9 @@ export function mountHangar(container, { game, onEquip, onLaunch, onResearch, on
       </div>
       <footer class="hg-footer">
         <div class="hg-vessel-stats" aria-label="航天器总参数">
-          <div><span>总质量</span><strong>${stats.mass.toFixed(1)} <small>t</small></strong></div>
-          <div><span>总推力</span><strong>${number(stats.thrust)} <small>kN</small></strong></div>
-          <div><span>预计 Δv</span><strong>${number(stats.deltaV)} <small>m/s</small></strong></div>
+          <div><span>起飞质量</span><strong>${stats.mass.toFixed(1)} <small>t</small></strong></div>
+          <div><span>起飞推重比</span><strong>${stats.twr.toFixed(2)} <small>TWR</small></strong></div>
+          <div><span>真空 Δv</span><strong>${number(stats.deltaV)} <small>m/s</small></strong></div>
           <div><span>货舱容量</span><strong>${stats.capacity} <small>单位</small></strong></div>
         </div>
         <button class="hg-launch" data-hg-action="launch" ${flight ? 'disabled' : ''}>

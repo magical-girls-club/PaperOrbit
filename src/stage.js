@@ -1,11 +1,12 @@
 /**
- * Full-viewport 60fps white-paper pencil-animation stage.
- * Renders the unified world across hangar dock, launch, orbital flight,
- * landing, mining, and crash states with an ~8fps 3-frame line boil.
+ * Full-viewport 60fps white-paper pencil-animation stage for Paper Orbit.
+ * Supports true planetary scale (60 km Home, 12 km atmosphere, 420 km Moon),
+ * smooth altitude-adaptive camera, Pe/Ap markers, reentry plasma & parachute.
  */
 import {
   INK, hash, createPaperPattern, sketchLine, sketchPolyline, sketchCircle,
-  sketchPolygon, sketchHatchCircle, sketchCrossStar, sketchStickFigure, drawShipSketch,
+  sketchPolygon, sketchHatchCircle, sketchCrossStar, sketchStickFigure,
+  drawShipSketch, drawParachuteSketch, drawReentryGlow,
 } from './sketch.js';
 
 const FONT_MONO = "'IBM Plex Mono', 'SFMono-Regular', ui-monospace, Consolas, monospace";
@@ -21,6 +22,12 @@ function generateStars(count = 130) {
   }));
 }
 
+function formatDist(metres) {
+  const abs = Math.abs(metres);
+  if (abs >= 1000) return `${(metres / 1000).toFixed(abs >= 10000 ? 0 : 1)} km`;
+  return `${Math.round(metres)} m`;
+}
+
 export function createStage(canvas, { onSelectTarget } = {}) {
   const ctx = canvas.getContext('2d');
   const paperPattern = createPaperPattern(ctx);
@@ -31,17 +38,15 @@ export function createStage(canvas, { onSelectTarget } = {}) {
   let height = 720;
   let dpr = 1;
 
-  // Camera state
   let mode = 'auto'; // 'auto' | 'overview'
   let camX = 0;
-  let camY = -250;
-  let camScale = 0.85;
+  let camY = -60018;
+  let camScale = 1.6;
   let userZoom = 1;
   let panX = 0;
   let panY = 0;
   let initialized = false;
 
-  // Transient animation state
   const trail = [];
   const particles = [];
   const popups = [];
@@ -79,42 +84,44 @@ export function createStage(canvas, { onSelectTarget } = {}) {
 
     if (mode === 'overview') {
       const pts = [...bodies, ship, target].filter(p => p && Number.isFinite(p.x) && Number.isFinite(p.y));
-      if (!pts.length) return { x: 0, y: 0, scale: 0.4 };
+      if (!pts.length) return { x: 0, y: 0, scale: 0.001 };
       const rad = p => Math.max(0, Number.isFinite(p.radius) ? p.radius : 0);
       const left = Math.min(...pts.map(p => p.x - rad(p)));
       const right = Math.max(...pts.map(p => p.x + rad(p)));
       const top = Math.min(...pts.map(p => p.y - rad(p)));
       const bottom = Math.max(...pts.map(p => p.y + rad(p)));
-      const availW = Math.max(240, width - (width < 700 ? 60 : 280));
+      const availW = Math.max(240, width - (width < 700 ? 60 : 320));
       const availH = Math.max(200, height - (width < 700 ? 270 : 190));
-      const spanW = Math.max(480, right - left);
-      const spanH = Math.max(480, bottom - top);
+      const spanW = Math.max(180000, right - left);
+      const spanH = Math.max(180000, bottom - top);
       const scale = Math.min(availW / spanW, availH / spanH) * userZoom;
       return { x: (left + right) * 0.5 + panX, y: (top + bottom) * 0.5 + panY, scale };
     }
 
     if (state.phase === 'hangar') {
-      const baseScale = Math.min(width / 760, height / 620) * 1.15;
+      const home = bodies.find(b => b.id === 'home') || { radius: 60000 };
+      const padScale = width < 700 ? 1.55 : 1.95;
       return {
         x: panX,
-        y: (width < 700 ? -215 : -245) + panY,
-        scale: Math.max(0.42, Math.min(1.35, baseScale)) * userZoom,
+        y: -(home.radius + 22) + panY,
+        scale: Math.max(0.0005, Math.min(4.0, padScale * userZoom)),
       };
     }
 
-    // Active flight: follow ship smoothly
-    const baseScale = width < 700 ? 0.54 : 0.72;
-    const offsetY = width < 700 ? 55 : 15;
+    const alt = Math.max(0, state.flight?.telemetry?.altitude ?? 0);
+    const adaptive = Math.max(0.0009, Math.min(1.75, 190 / (alt + 125)));
+    const mobileFactor = width < 700 ? 0.78 : 1;
+    const offsetY = (width < 700 ? 38 : 8) / (adaptive * mobileFactor * userZoom);
     return {
       x: (ship?.x || 0) + panX,
       y: (ship?.y || 0) + offsetY + panY,
-      scale: Math.max(0.16, Math.min(2.4, baseScale * userZoom)),
+      scale: Math.max(0.0003, Math.min(4.0, adaptive * mobileFactor * userZoom)),
     };
   }
 
   function spawnExhaust(ship) {
-    const backX = ship.x - Math.cos(ship.angle) * 12;
-    const backY = ship.y - Math.sin(ship.angle) * 12;
+    const backX = ship.x - Math.cos(ship.angle) * 10;
+    const backY = ship.y - Math.sin(ship.angle) * 10;
     const spread = (Math.random() - 0.5) * 0.45;
     const speed = 18 + Math.random() * 14;
     particles.push({
@@ -123,7 +130,7 @@ export function createStage(canvas, { onSelectTarget } = {}) {
       y: backY + (Math.random() - 0.5) * 3,
       vx: -Math.cos(ship.angle + spread) * speed + ship.vx * 0.35,
       vy: -Math.sin(ship.angle + spread) * speed + ship.vy * 0.35,
-      r: 2.5 + Math.random() * 2.5,
+      r: 2.8 + Math.random() * 2.5,
       life: 0,
       maxLife: 0.75 + Math.random() * 0.4,
       seed: Math.floor(Math.random() * 1000),
@@ -131,13 +138,14 @@ export function createStage(canvas, { onSelectTarget } = {}) {
   }
 
   function triggerLaunch() {
+    const yPad = -(lastState?.world?.bodies?.[0]?.radius || 60000);
     for (let i = 0; i < 14; i++) {
       const a = -Math.PI + Math.random() * Math.PI;
-      const spd = 12 + Math.random() * 26;
+      const spd = 10 + Math.random() * 24;
       particles.push({
         kind: 'smoke',
-        x: (Math.random() - 0.5) * 16,
-        y: -172 + (Math.random() - 0.5) * 6,
+        x: (Math.random() - 0.5) * 14,
+        y: yPad - 4 + (Math.random() - 0.5) * 4,
         vx: Math.cos(a) * spd,
         vy: Math.sin(a) * spd * 0.45,
         r: 4 + Math.random() * 5,
@@ -151,7 +159,7 @@ export function createStage(canvas, { onSelectTarget } = {}) {
   function triggerMine(wx, wy, label) {
     for (let i = 0; i < 9; i++) {
       const a = Math.random() * Math.PI * 2;
-      const spd = 14 + Math.random() * 24;
+      const spd = 16 + Math.random() * 26;
       particles.push({
         kind: 'spark',
         x: wx,
@@ -160,12 +168,12 @@ export function createStage(canvas, { onSelectTarget } = {}) {
         vy: Math.sin(a) * spd,
         r: 2,
         life: 0,
-        maxLife: 0.55 + Math.random() * 0.3,
+        maxLife: 0.6 + Math.random() * 0.3,
         seed: i * 29 + 3,
       });
     }
     if (label) {
-      popups.push({ x: wx, y: wy - 14, text: label, color: INK.green, life: 0, maxLife: 1.6 });
+      popups.push({ x: wx, y: wy - 16 / Math.max(0.002, camScale), text: label, color: INK.green, life: 0, maxLife: 1.6 });
     }
   }
 
@@ -185,7 +193,7 @@ export function createStage(canvas, { onSelectTarget } = {}) {
         seed: i * 43 + 7,
       });
     }
-    popups.push({ x: wx, y: wy - 20, text: '坠毁!', color: INK.red, life: 0, maxLife: 2.2 });
+    popups.push({ x: wx, y: wy - 20 / Math.max(0.002, camScale), text: '失事!', color: INK.red, life: 0, maxLife: 2.2 });
   }
 
   function clearTrail() {
@@ -193,15 +201,14 @@ export function createStage(canvas, { onSelectTarget } = {}) {
     lastWorldShip = null;
   }
 
-  // Pointer interaction: zoom, pan, asteroid hover/select
   let dragging = false;
   let dragStart = null;
   let dragMoved = false;
 
   canvas.addEventListener('wheel', (e) => {
     e.preventDefault();
-    const factor = e.deltaY < 0 ? 1.14 : 1 / 1.14;
-    userZoom = Math.max(0.28, Math.min(4, userZoom * factor));
+    const factor = e.deltaY < 0 ? 1.18 : 1 / 1.18;
+    userZoom = Math.max(0.05, Math.min(12, userZoom * factor));
   }, { passive: false });
 
   canvas.addEventListener('pointerdown', (e) => {
@@ -228,7 +235,7 @@ export function createStage(canvas, { onSelectTarget } = {}) {
 
     if (lastState?.asteroids) {
       const w = toWorld(sx, sy);
-      const hitRadius = Math.max(18 / camScale, 20);
+      const hitRadius = Math.max(18 / camScale, 200);
       let found = null;
       for (const rock of lastState.asteroids) {
         if (rock.remaining <= 0) continue;
@@ -250,7 +257,7 @@ export function createStage(canvas, { onSelectTarget } = {}) {
     if (wasClick && e.target === canvas && lastState?.asteroids && onSelectTarget) {
       const rect = canvas.getBoundingClientRect();
       const w = toWorld(e.clientX - rect.left, e.clientY - rect.top);
-      const hitRadius = Math.max(18 / camScale, 20);
+      const hitRadius = Math.max(18 / camScale, 200);
       for (const rock of lastState.asteroids) {
         if (rock.remaining <= 0) continue;
         if (Math.hypot(rock.x - w.x, rock.y - w.y) <= rock.radius + hitRadius) {
@@ -262,10 +269,10 @@ export function createStage(canvas, { onSelectTarget } = {}) {
   });
 
   function drawSmartLabel(bx, by, r, title, subtitle, seed, boil) {
+    if (r > 1200) return; // Zoomed onto surface; label not needed
     const flipLeft = bx + r + 150 > width;
     const rawLx = flipLeft ? bx - r - 20 : bx + r + 24;
     if (flipLeft && rawLx < 95) {
-      // Narrow viewport: place label neatly below the body disc.
       const ly = Math.min(height - 96, by + r + 24);
       sketchLine(ctx, bx, by + r + 4, bx, ly - 10, { color: INK.guide, width: 0.9, roughness: 0.4, seed, boil });
       ctx.save();
@@ -302,11 +309,28 @@ export function createStage(canvas, { onSelectTarget } = {}) {
     ctx.restore();
   }
 
+  function drawApsisMarker(pt, label, color, boil) {
+    if (!pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.y)) return;
+    const sp = toScreen(pt.x, pt.y);
+    if (sp.x < -30 || sp.x > width + 30 || sp.y < -30 || sp.y > height + 30) return;
+    sketchPolygon(ctx, [
+      { x: sp.x, y: sp.y - 5 },
+      { x: sp.x + 5, y: sp.y },
+      { x: sp.x, y: sp.y + 5 },
+      { x: sp.x - 5, y: sp.y },
+    ], { color, fill: INK.paper, width: 1.3, roughness: 0.3, seed: 333, boil });
+    ctx.save();
+    ctx.fillStyle = color;
+    ctx.font = `600 9.5px ${FONT_MONO}`;
+    ctx.textAlign = 'left';
+    ctx.fillText(`${label} ${formatDist(pt.alt)}`, sp.x + 8, sp.y + 3);
+    ctx.restore();
+  }
+
   function render(state, nowMs = performance.now(), dt = 1 / 60) {
     lastState = state;
     const boil = reducedMotion ? 0 : Math.floor(nowMs / 125) % 3;
 
-    // Update camera smoothly
     const desired = computeDesiredCamera(state);
     if (!initialized) {
       camX = desired.x; camY = desired.y; camScale = desired.scale;
@@ -318,7 +342,6 @@ export function createStage(canvas, { onSelectTarget } = {}) {
       camScale += (desired.scale - camScale) * k;
     }
 
-    // Update exhaust & trail
     const ship = state.ship;
     if (state.phase === 'flight' && ship) {
       if (ship.thrusting && ship.status !== 'crashed') {
@@ -328,14 +351,14 @@ export function createStage(canvas, { onSelectTarget } = {}) {
           spawnExhaust(ship);
         }
       }
-      if (!lastWorldShip || Math.hypot(ship.x - lastWorldShip.x, ship.y - lastWorldShip.y) >= 8) {
+      const minGap = Math.max(8, 10 / camScale);
+      if (!lastWorldShip || Math.hypot(ship.x - lastWorldShip.x, ship.y - lastWorldShip.y) >= minGap) {
         trail.push({ x: ship.x, y: ship.y });
-        if (trail.length > 90) trail.shift();
+        if (trail.length > 100) trail.shift();
         lastWorldShip = { x: ship.x, y: ship.y };
       }
     }
 
-    // Advance particles & popups
     for (let i = particles.length - 1; i >= 0; i--) {
       const p = particles[i];
       p.life += dt;
@@ -348,7 +371,7 @@ export function createStage(canvas, { onSelectTarget } = {}) {
     for (let i = popups.length - 1; i >= 0; i--) {
       const pop = popups[i];
       pop.life += dt;
-      pop.y -= dt * 16;
+      pop.y -= (dt * 16) / Math.max(0.002, camScale);
       if (pop.life >= pop.maxLife) popups.splice(i, 1);
     }
 
@@ -359,45 +382,56 @@ export function createStage(canvas, { onSelectTarget } = {}) {
     ctx.fillStyle = paperPattern || INK.paper;
     ctx.fillRect(0, 0, width, height);
 
-    // Subtle paper edge vignette
+    // Gentle sky-blue atmospheric paper wash when near Home's surface
+    const atmoRatio = state.flight?.aero?.pressureRatio ?? (state.phase === 'hangar' ? 1 : 0);
+    if (atmoRatio > 0.01 && camScale > 0.015) {
+      ctx.fillStyle = `rgba(45, 104, 158, ${(0.055 * atmoRatio).toFixed(4)})`;
+      ctx.fillRect(0, 0, width, height);
+    }
+
     const grad = ctx.createRadialGradient(
       width * 0.5, height * 0.5, Math.min(width, height) * 0.35,
       width * 0.5, height * 0.5, Math.max(width, height) * 0.78
     );
     grad.addColorStop(0, 'rgba(248, 246, 239, 0)');
-    grad.addColorStop(1, 'rgba(218, 210, 192, 0.24)');
+    grad.addColorStop(1, 'rgba(218, 210, 192, 0.22)');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, width, height);
 
-    // 2. Parallaxed background pencil stars
+    // 2. Parallaxed background pencil stars (fade near bright low-altitude atmosphere)
+    const starAlpha = 1 - Math.min(0.65, atmoRatio * 0.65);
+    ctx.save();
+    ctx.globalAlpha = starAlpha;
     for (const st of stars) {
-      const px = ((st.nx * width - camX * 0.04) % width + width) % width;
-      const py = ((st.ny * height - camY * 0.04) % height + height) % height;
+      const px = ((st.nx * width - camX * 0.004) % width + width) % width;
+      const py = ((st.ny * height - camY * 0.004) % height + height) % height;
       sketchCrossStar(ctx, px, py, st.size, st.variant, st.seed, boil);
     }
+    ctx.restore();
 
     const bodies = state.world?.bodies || [];
     const home = bodies.find(b => b.id === 'home');
     const moon = bodies.find(b => b.id === 'moon');
 
-    // 3. Moon orbit ring & Home recovery zone
+    // 3. Moon orbit ring & SOI
     if (home && moon) {
       const hPos = toScreen(home.x, home.y);
       const orbitR = Math.hypot(moon.x - home.x, moon.y - home.y) * camScale;
-      if (orbitR > 10 && orbitR < Math.max(width, height) * 4) {
+      if (orbitR > 10 && orbitR < Math.max(width, height) * 6) {
         sketchCircle(ctx, hPos.x, hPos.y, orbitR, {
           color: INK.faint, width: 1, dash: [4, 7], roughness: 0.7, seed: 3, boil, alpha: 0.75,
         });
       }
-      if (state.phase === 'flight' && (state.flight?.returning || state.flight?.distance < 450)) {
-        const recR = (state.world?.recoveryRadius || 270) * camScale;
-        sketchCircle(ctx, hPos.x, hPos.y, recR, {
-          color: INK.blue, width: 1.1, dash: [6, 5], roughness: 0.8, seed: 4, boil, alpha: 0.45,
+      const mPos = toScreen(moon.x, moon.y);
+      const soiR = 71000 * camScale;
+      if (soiR > 16 && soiR < Math.max(width, height) * 2) {
+        sketchCircle(ctx, mPos.x, mPos.y, soiR, {
+          color: INK.blue, width: 0.9, dash: [3, 6], roughness: 0.5, seed: 5, boil, alpha: 0.32,
         });
       }
     }
 
-    // 4. Flight trail (actual past path)
+    // 4. Flight trail
     if (trail.length > 1) {
       for (let i = 1; i < trail.length; i++) {
         const a = toScreen(trail[i - 1].x, trail[i - 1].y);
@@ -409,28 +443,41 @@ export function createStage(canvas, { onSelectTarget } = {}) {
       }
     }
 
-    // 5. Coast trajectory prediction (red-pencil dashed + impact X)
+    // 5. Coast trajectory prediction (red-pencil dashed + Pe/Ap + impact X)
     const trajectory = state.flight?.trajectory || [];
     if (state.phase === 'flight' && trajectory.length > 1) {
       const pts = trajectory.map(p => toScreen(p.x, p.y));
       sketchPolyline(ctx, pts, {
-        color: INK.red, width: 1.35, dash: [6, 6], roughness: 0.45, seed: 77, boil, alpha: 0.78,
+        color: INK.red, width: 1.35, dash: [6, 6], roughness: 0.4, seed: 77, boil, alpha: 0.78,
       });
-      const last = trajectory.at(-1);
-      const hitsBody = bodies.some(b => Math.hypot(last.x - b.x, last.y - b.y) <= b.radius + 9);
-      if (hitsBody) {
-        const ep = pts.at(-1);
+      const markers = state.flight?.apsisMarkers || {};
+      if (markers.impact) {
+        const ep = toScreen(markers.impact.x, markers.impact.y);
         sketchLine(ctx, ep.x - 5, ep.y - 5, ep.x + 5, ep.y + 5, { color: INK.red, width: 1.8, seed: 78, boil });
         sketchLine(ctx, ep.x - 5, ep.y + 5, ep.x + 5, ep.y - 5, { color: INK.red, width: 1.8, seed: 79, boil });
       }
+      if (state.flight?.telemetry?.orbitType === 'elliptic') {
+        drawApsisMarker(markers.pe, 'Pe', INK.blue, boil);
+        drawApsisMarker(markers.ap, 'Ap', INK.blue, boil);
+      }
     }
 
-    // 6. Asteroids
+    // 6. Target asteroid orbit & asteroids
     const target = state.target;
+    if (home && target?.orbitRadius && camScale < 0.03) {
+      const hp = toScreen(home.x, home.y);
+      const tr = target.orbitRadius * camScale;
+      if (tr > 10 && tr < Math.max(width, height) * 4) {
+        sketchCircle(ctx, hp.x, hp.y, tr, {
+          color: INK.green, width: 0.85, dash: [2, 6], roughness: 0.4, seed: 61, boil, alpha: 0.35,
+        });
+      }
+    }
+
     for (let i = 0; i < (state.asteroids || []).length; i++) {
       const rock = state.asteroids[i];
       const rp = toScreen(rock.x, rock.y);
-      const rr = Math.max(3, rock.radius * camScale);
+      const rr = Math.max(3.5, rock.radius * camScale);
       if (rp.x + rr < -40 || rp.x - rr > width + 40 || rp.y + rr < -40 || rp.y - rr > height + 40) continue;
 
       const isTarget = target && target.id === rock.id;
@@ -438,9 +485,9 @@ export function createStage(canvas, { onSelectTarget } = {}) {
       const depleted = rock.remaining <= 0;
       const accent = rock.resource === 'ice' ? INK.blue : rock.resource === 'crystal' ? INK.violet : INK.graphiteSoft;
       const fill = rock.resource === 'ice'
-        ? 'rgba(45, 104, 158, 0.07)'
+        ? 'rgba(45, 104, 158, 0.08)'
         : rock.resource === 'crystal'
-          ? 'rgba(122, 90, 158, 0.08)'
+          ? 'rgba(122, 90, 158, 0.09)'
           : 'rgba(74, 78, 85, 0.06)';
 
       const poly = Array.from({ length: 7 }, (_, k) => {
@@ -458,13 +505,6 @@ export function createStage(canvas, { onSelectTarget } = {}) {
         alpha: depleted ? 0.25 : 0.92,
       });
 
-      // Small inner sketch crack lines
-      if (rr > 9 && !depleted) {
-        sketchLine(ctx, rp.x - rr * 0.35, rp.y - rr * 0.25, rp.x + rr * 0.2, rp.y + rr * 0.15, {
-          color: accent, width: 0.85, roughness: 0.4, seed: i * 19 + 2, boil, alpha: 0.5,
-        });
-      }
-
       if (isTarget || isHover) {
         sketchCircle(ctx, rp.x, rp.y, rr + 9, {
           color: isTarget ? INK.red : INK.blue,
@@ -478,12 +518,12 @@ export function createStage(canvas, { onSelectTarget } = {}) {
       }
     }
 
-    // 7. Guide line to selected/nearest asteroid & mining reach ring
+    // 7. Guide line to target asteroid
     if (state.phase === 'flight' && ship && target && ship.status !== 'crashed') {
       const sp = toScreen(ship.x, ship.y);
       const tp = toScreen(target.x, target.y);
       const dist = Math.hypot(target.x - ship.x, target.y - ship.y);
-      const inRange = dist <= (target.radius || 30) + (state.world?.miningReach || 100);
+      const inRange = dist <= (target.radius || 260) + (state.world?.miningReach || 2000);
       sketchLine(ctx, sp.x, sp.y, tp.x, tp.y, {
         color: inRange ? INK.green : INK.blue,
         width: 1,
@@ -491,80 +531,106 @@ export function createStage(canvas, { onSelectTarget } = {}) {
         roughness: 0.4,
         seed: 55,
         boil,
-        alpha: 0.52,
+        alpha: 0.5,
       });
       if (inRange) {
-        const reachR = ((target.radius || 30) + (state.world?.miningReach || 100)) * camScale;
-        sketchCircle(ctx, tp.x, tp.y, reachR, {
-          color: INK.green, width: 1.1, dash: [5, 5], roughness: 0.7, seed: 56, boil, alpha: 0.55,
-        });
+        const reachR = ((target.radius || 260) + (state.world?.miningReach || 2000)) * camScale;
+        if (reachR > 6 && reachR < Math.max(width, height) * 2) {
+          sketchCircle(ctx, tp.x, tp.y, reachR, {
+            color: INK.green, width: 1.1, dash: [5, 5], roughness: 0.7, seed: 56, boil, alpha: 0.55,
+          });
+        }
       }
     }
 
-    // 8. Bodies (Home & Moon) + Launchpad gantry & ground crew
+    // 8. Bodies (Home & Moon) + Atmosphere halo + Launchpad gantry
     for (let i = 0; i < bodies.length; i++) {
       const body = bodies[i];
       const bp = toScreen(body.x, body.y);
       const br = Math.max(4, body.radius * camScale);
       const isHome = body.id === 'home';
 
-      sketchCircle(ctx, bp.x, bp.y, br, {
-        color: INK.graphite,
-        fill: INK.paper,
-        width: 1.75,
-        roughness: 1.1,
-        seed: isHome ? 201 : 202,
-        boil,
-        passes: 2,
-      });
-
-      sketchHatchCircle(ctx, bp.x, bp.y, br, {
-        spacing: Math.max(4.5, Math.min(9, br * 0.085)),
-        color: INK.graphiteSoft,
-        alpha: 0.28,
-        crescent: true,
-        seed: isHome ? 211 : 212,
-        boil,
-      });
-
-      // Inner surface doodles
-      if (br > 18) {
-        if (isHome) {
-          sketchPolygon(ctx, [
-            { x: bp.x - br * 0.28, y: bp.y - br * 0.18 },
-            { x: bp.x + br * 0.05, y: bp.y - br * 0.34 },
-            { x: bp.x + br * 0.35, y: bp.y - br * 0.08 },
-            { x: bp.x + br * 0.12, y: bp.y + br * 0.22 },
-            { x: bp.x - br * 0.22, y: bp.y + br * 0.14 },
-          ], { color: INK.guide, width: 0.95, roughness: 0.8, seed: 220, boil, alpha: 0.55 });
-        } else {
-          sketchCircle(ctx, bp.x + br * 0.25, bp.y - br * 0.28, br * 0.22, { color: INK.guide, width: 0.95, seed: 221, boil, alpha: 0.65 });
-          sketchCircle(ctx, bp.x - br * 0.26, bp.y + br * 0.2, br * 0.14, { color: INK.guide, width: 0.9, seed: 222, boil, alpha: 0.65 });
+      // Atmosphere halo around Home
+      if (isHome && body.atmoHeight) {
+        const atmoR = (body.radius + body.atmoHeight) * camScale;
+        if (atmoR > br + 2 && atmoR < Math.max(width, height) * 8) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(bp.x, bp.y, atmoR, 0, Math.PI * 2);
+          ctx.strokeStyle = INK.blue;
+          ctx.lineWidth = 1;
+          ctx.setLineDash([5, 6]);
+          ctx.globalAlpha = 0.42;
+          ctx.stroke();
+          ctx.fillStyle = 'rgba(45, 104, 158, 0.045)';
+          ctx.fill();
+          ctx.restore();
         }
       }
 
-      // Home launchpad gantry tower, pedestal & waving ground crew at top of Home
-      if (isHome && br > 36) {
-        const pad = toScreen(0, -body.radius);
-        const gantryScale = Math.max(0.55, Math.min(1.15, camScale));
-        const gx = pad.x - 18 * gantryScale;
-        const gy = pad.y;
-        const gh = 48 * gantryScale;
-        // Launchpad pedestal connecting surface up to docked ship aft base
-        if (state.phase === 'hangar') {
-          const shipBase = toScreen(0, -172);
-          sketchLine(ctx, pad.x - 10 * gantryScale, pad.y, pad.x - 6 * gantryScale, shipBase.y, { color: INK.graphiteSoft, width: 1.25, seed: 228, boil });
-          sketchLine(ctx, pad.x + 10 * gantryScale, pad.y, pad.x + 6 * gantryScale, shipBase.y, { color: INK.graphiteSoft, width: 1.25, seed: 229, boil });
-          sketchLine(ctx, pad.x - 8 * gantryScale, shipBase.y, pad.x + 8 * gantryScale, shipBase.y, { color: INK.graphite, width: 1.4, seed: 227, boil });
+      if (br > 1400) {
+        // Zoomed near surface: draw smooth curved horizon arc
+        if (bp.y - br < height + 80) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(bp.x, bp.y, br, 0, Math.PI * 2);
+          ctx.fillStyle = INK.paperWarm;
+          ctx.fill();
+          ctx.strokeStyle = INK.graphite;
+          ctx.lineWidth = 2;
+          ctx.stroke();
+          ctx.restore();
         }
-        // Gantry frame
-        sketchLine(ctx, gx - 5 * gantryScale, gy, gx - 3 * gantryScale, gy - gh, { color: INK.graphiteSoft, width: 1.2, seed: 230, boil });
-        sketchLine(ctx, gx + 4 * gantryScale, gy, gx + 2 * gantryScale, gy - gh, { color: INK.graphiteSoft, width: 1.2, seed: 231, boil });
-        sketchLine(ctx, gx - 4 * gantryScale, gy - gh * 0.65, gx + 10 * gantryScale, gy - gh * 0.65, { color: INK.guide, width: 1, seed: 232, boil });
-        sketchLine(ctx, gx - 3 * gantryScale, gy - gh, gx + 6 * gantryScale, gy - gh, { color: INK.graphiteSoft, width: 1.1, seed: 233, boil });
-        // Waving stick-figure ground crew when docked or near pad
-        if (state.phase === 'hangar' || camScale > 0.45) {
-          sketchStickFigure(ctx, pad.x + 22 * gantryScale, pad.y + 1, gantryScale * 0.9, 'wave', boil);
+      } else {
+        sketchCircle(ctx, bp.x, bp.y, br, {
+          color: INK.graphite,
+          fill: INK.paper,
+          width: 1.75,
+          roughness: 1.0,
+          seed: isHome ? 201 : 202,
+          boil,
+          passes: 2,
+        });
+        sketchHatchCircle(ctx, bp.x, bp.y, br, {
+          spacing: Math.max(4.5, Math.min(9, br * 0.085)),
+          color: INK.graphiteSoft,
+          alpha: 0.28,
+          crescent: true,
+          seed: isHome ? 211 : 212,
+          boil,
+        });
+        if (br > 18) {
+          if (isHome) {
+            sketchPolygon(ctx, [
+              { x: bp.x - br * 0.28, y: bp.y - br * 0.18 },
+              { x: bp.x + br * 0.05, y: bp.y - br * 0.34 },
+              { x: bp.x + br * 0.35, y: bp.y - br * 0.08 },
+              { x: bp.x + br * 0.12, y: bp.y + br * 0.22 },
+              { x: bp.x - br * 0.22, y: bp.y + br * 0.14 },
+            ], { color: INK.guide, width: 0.95, roughness: 0.8, seed: 220, boil, alpha: 0.55 });
+          } else {
+            sketchCircle(ctx, bp.x + br * 0.25, bp.y - br * 0.28, br * 0.22, { color: INK.guide, width: 0.95, seed: 221, boil, alpha: 0.65 });
+            sketchCircle(ctx, bp.x - br * 0.26, bp.y + br * 0.2, br * 0.14, { color: INK.guide, width: 0.9, seed: 222, boil, alpha: 0.65 });
+          }
+        }
+      }
+
+      // Launchpad gantry tower & waving ground crew when zoomed near Home pad
+      if (isHome && camScale > 0.15) {
+        const pad = toScreen(0, -body.radius);
+        if (pad.x > -100 && pad.x < width + 100 && pad.y > -100 && pad.y < height + 160) {
+          const gScale = Math.max(0.45, Math.min(1.2, camScale * 0.58));
+          const gx = pad.x - 22 * gScale;
+          const gy = pad.y;
+          const gh = 54 * gScale;
+          // Concrete pad slab
+          sketchLine(ctx, pad.x - 28 * gScale, gy, pad.x + 34 * gScale, gy, { color: INK.graphite, width: 2, seed: 227, boil });
+          // Launch gantry
+          sketchLine(ctx, gx - 6 * gScale, gy, gx - 4 * gScale, gy - gh, { color: INK.graphiteSoft, width: 1.25, seed: 230, boil });
+          sketchLine(ctx, gx + 5 * gScale, gy, gx + 3 * gScale, gy - gh, { color: INK.graphiteSoft, width: 1.25, seed: 231, boil });
+          sketchLine(ctx, gx - 5 * gScale, gy - gh * 0.65, gx + 14 * gScale, gy - gh * 0.65, { color: INK.guide, width: 1, seed: 232, boil });
+          sketchLine(ctx, gx - 4 * gScale, gy - gh, gx + 10 * gScale, gy - gh, { color: INK.graphiteSoft, width: 1.15, seed: 233, boil });
+          sketchStickFigure(ctx, pad.x + 26 * gScale, pad.y + 1, gScale * 0.9, 'wave', boil);
         }
       }
 
@@ -573,26 +639,27 @@ export function createStage(canvas, { onSelectTarget } = {}) {
         bp.y,
         br,
         body.name || (isHome ? '母星' : '卫星'),
-        `${isHome ? 'HOME' : 'MOON'} · R ${Math.round(body.radius)} m`,
+        `${isHome ? 'HOME' : 'MOON'} · R ${formatDist(body.radius)}`,
         isHome ? 241 : 242,
         boil
       );
     }
 
-    // 9. Frozen separated booster debris
+    // 9. Dynamic separated booster debris
     for (let i = 0; i < (state.debris || []).length; i++) {
       const piece = state.debris[i];
       const dp = toScreen(piece.x, piece.y);
+      if (dp.x < -30 || dp.x > width + 30 || dp.y < -30 || dp.y > height + 30) continue;
       ctx.save();
       ctx.translate(dp.x, dp.y);
       ctx.rotate(piece.angle || 0);
       sketchPolygon(ctx, [
-        { x: -7, y: -4 }, { x: 4, y: -4 }, { x: 4, y: 4 }, { x: -7, y: 4 },
+        { x: -7, y: -3.5 }, { x: 4, y: -3.5 }, { x: 4, y: 3.5 }, { x: -7, y: 3.5 },
       ], { color: INK.guide, fill: INK.paper, width: 1.2, seed: 300 + i, boil });
       ctx.restore();
     }
 
-    // 10. Doodle particles (exhaust smoke, launch clouds, mining sparks)
+    // 10. Doodle particles
     for (const p of particles) {
       const sp = toScreen(p.x, p.y);
       const ratio = 1 - p.life / p.maxLife;
@@ -607,48 +674,57 @@ export function createStage(canvas, { onSelectTarget } = {}) {
       }
     }
 
-    // 11. Ship + landed astronaut flag
+    // 11. Ship + Parachute + Reentry Glow + Landed Astronaut Flag
     if (ship) {
       const sp = toScreen(ship.x, ship.y);
-      const shipScale = Math.max(0.95, Math.min(1.5, 0.72 + camScale * 0.55));
+      const shipScale = Math.max(0.85, Math.min(1.5, 0.8 + camScale * 0.35));
+      const hasBooster = state.phase === 'hangar'
+        ? state.research.includes('staging')
+        : (state.research.includes('staging') && !state.flight?.separated);
+
       ctx.save();
       ctx.translate(sp.x, sp.y);
       ctx.rotate(ship.angle || 0);
+      if (ship.chuteDeployed && state.flight?.aero?.chuteFactor > 0) {
+        drawParachuteSketch(ctx, shipScale, state.flight.aero.chuteFactor > 0.5 ? 1 : 0.48, boil);
+      }
+      if ((state.flight?.aero?.heatFlux || 0) > 0.12 && ship.status === 'flying') {
+        drawReentryGlow(ctx, shipScale, state.flight.aero.heatFlux, boil);
+      }
       drawShipSketch(ctx, state.loadout, {
         thrusting: ship.thrusting,
         appliedThrottle: ship.appliedThrottle,
         status: ship.status,
         separated: state.flight?.separated,
+        hasBooster,
         boil,
         scale: shipScale,
       });
       ctx.restore();
 
-      // Stick-figure astronaut planting flag when landed
-      if (ship.status === 'landed' && ship.landedBodyId) {
+      if (state.phase === 'flight' && ship.status === 'landed' && ship.landedBodyId && camScale > 0.08) {
         const upAngle = state.flight?.landingAngle ?? -Math.PI / 2;
         const tangentX = -Math.sin(upAngle);
         const tangentY = Math.cos(upAngle);
         const body = bodies.find(b => b.id === ship.landedBodyId);
         if (body) {
-          const fx = body.x + Math.cos(upAngle) * body.radius + tangentX * 16;
-          const fy = body.y + Math.sin(upAngle) * body.radius + tangentY * 16;
+          const fx = body.x + Math.cos(upAngle) * body.radius + tangentX * 14;
+          const fy = body.y + Math.sin(upAngle) * body.radius + tangentY * 14;
           const fp = toScreen(fx, fy);
           ctx.save();
           ctx.translate(fp.x, fp.y);
           ctx.rotate(upAngle + Math.PI / 2);
-          sketchStickFigure(ctx, 0, 0, Math.max(0.7, shipScale * 0.75), 'flag', boil);
+          sketchStickFigure(ctx, 0, 0, Math.max(0.65, shipScale * 0.72), 'flag', boil);
           ctx.restore();
         }
       }
 
-      // Subtle ship label
-      if (state.phase === 'flight' || camScale < 0.7) {
+      if (state.phase === 'flight' || camScale < 0.8) {
         ctx.save();
         ctx.fillStyle = ship.status === 'crashed' ? INK.red : INK.graphiteSoft;
         ctx.font = `600 10px ${FONT_MONO}`;
         ctx.textAlign = 'left';
-        ctx.fillText('SCAVENGER 01', sp.x + 22, sp.y - 16);
+        ctx.fillText('草图一号', sp.x + 22, sp.y - 16);
         ctx.restore();
       }
     }
@@ -666,26 +742,26 @@ export function createStage(canvas, { onSelectTarget } = {}) {
       ctx.restore();
     }
 
-    // 13. Bottom-center subtle pencil scale bar
+    // 13. Bottom-center accurate scale bar
     const targetPixels = 110;
-    const rawMetres = targetPixels / Math.max(0.05, camScale);
+    const rawMetres = targetPixels / Math.max(0.0001, camScale);
     const pow = 10 ** Math.floor(Math.log10(rawMetres));
     const scaleMetres = ([5, 2, 1].find(n => n * pow <= rawMetres) || 1) * pow;
     const barW = scaleMetres * camScale;
     const barX = width * 0.5 - barW * 0.5;
-    const barY = height - (width < 700 ? 208 : 24);
-    if (barY > 100) {
+    const barY = height - (width < 700 ? 215 : 24);
+    if (barY > 100 && Number.isFinite(barW) && barW > 12) {
       sketchPolyline(ctx, [
         { x: barX, y: barY - 4 },
         { x: barX, y: barY },
         { x: barX + barW, y: barY },
         { x: barX + barW, y: barY - 4 },
-      ], { color: INK.guide, width: 1, roughness: 0.35, seed: 400, boil, alpha: 0.75 });
+      ], { color: INK.guide, width: 1, roughness: 0.35, seed: 400, boil, alpha: 0.78 });
       ctx.save();
       ctx.fillStyle = INK.guide;
       ctx.font = `10px ${FONT_MONO}`;
       ctx.textAlign = 'center';
-      ctx.fillText(scaleMetres >= 1000 ? `${(scaleMetres / 1000).toFixed(1)} km` : `${scaleMetres} m`, width * 0.5, barY + 13);
+      ctx.fillText(formatDist(scaleMetres), width * 0.5, barY + 13);
       ctx.restore();
     }
 
@@ -704,7 +780,7 @@ export function createStage(canvas, { onSelectTarget } = {}) {
       panX = 0; panY = 0; userZoom = 1;
     },
     zoomBy(factor) {
-      userZoom = Math.max(0.28, Math.min(4, userZoom * factor));
+      userZoom = Math.max(0.05, Math.min(12, userZoom * factor));
     },
     resetView() {
       panX = 0; panY = 0; userZoom = 1;

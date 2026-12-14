@@ -384,6 +384,22 @@ input:focus-visible {
   font: 600 11px var(--font-mono);
 }
 
+.aero-line {
+  margin-top: 7px;
+  padding: 4px 7px;
+  border: 1px dashed var(--blue);
+  background: rgba(45, 104, 158, 0.06);
+  color: var(--blue);
+  font: 600 9.5px var(--font-mono);
+  border-radius: 2px 4px 3px 3px;
+}
+
+.aero-line.hot {
+  border-color: var(--red);
+  background: rgba(207, 74, 58, 0.09);
+  color: var(--red);
+}
+
 .action-stack {
   display: grid;
   gap: 6px;
@@ -455,12 +471,15 @@ input:focus-visible {
 }
 
 .manual-buttons {
-  display: flex;
-  gap: 6px;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
 }
 
 .manual-buttons .sketch-btn {
-  flex: 1;
+  padding: 5px 3px;
+  font-size: 9.5px;
+  white-space: nowrap;
 }
 
 .manual-buttons [aria-pressed="true"] {

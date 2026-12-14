@@ -372,8 +372,60 @@ export function sketchStickFigure(ctx, x, y, scale = 1, pose = 'wave', boil = 0)
 }
 
 /**
+ * Draws a billowing hand-sketched parachute canopy ahead of the nosecone (+x).
+ */
+export function drawParachuteSketch(ctx, scale = 1, openedRatio = 1, boil = 0) {
+  ctx.save();
+  ctx.scale(scale, scale);
+  const w = 13 * openedRatio;
+  const dist = 26 + 8 * openedRatio;
+  const sway = (boil - 1) * 0.8;
+
+  // Shroud cords
+  sketchLine(ctx, 13, 0, dist, -w * 0.85 + sway, { color: INK.guide, width: 0.9, seed: 121, boil, roughness: 0.3 });
+  sketchLine(ctx, 13, 0, dist, sway, { color: INK.guide, width: 0.9, seed: 122, boil, roughness: 0.3 });
+  sketchLine(ctx, 13, 0, dist, w * 0.85 + sway, { color: INK.guide, width: 0.9, seed: 123, boil, roughness: 0.3 });
+
+  // Canopy arc
+  ctx.fillStyle = 'rgba(207, 74, 58, 0.16)';
+  ctx.strokeStyle = INK.red;
+  ctx.lineWidth = 1.5;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(dist, -w + sway);
+  ctx.quadraticCurveTo(dist + 13 * openedRatio, sway, dist, w + sway);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}
+
+/**
+ * Draws hand-sketched red & ochre reentry plasma arcs around the leading face.
+ */
+export function drawReentryGlow(ctx, scale = 1, heatFlux = 0.5, boil = 0) {
+  const intensity = Math.min(1, heatFlux);
+  if (intensity <= 0.08) return;
+  ctx.save();
+  ctx.scale(scale, scale);
+  ctx.strokeStyle = INK.red;
+  ctx.lineWidth = 1.6;
+  ctx.globalAlpha = 0.35 + intensity * 0.55;
+  const jitter = (boil - 1) * 1.1;
+  ctx.beginPath();
+  ctx.arc(6 + jitter * 0.4, 0, 15, -Math.PI * 0.55, Math.PI * 0.55);
+  ctx.stroke();
+  ctx.strokeStyle = INK.ochre;
+  ctx.lineWidth = 1.1;
+  ctx.beginPath();
+  ctx.arc(8 - jitter * 0.4, 0, 18, -Math.PI * 0.42, Math.PI * 0.42);
+  ctx.stroke();
+  ctx.restore();
+}
+
+/**
  * Draws the player's spacecraft in local coordinates (+x forward, -x aft).
- * Silhouette reflects equipped loadout (engine, tank, cargo, tool).
+ * Silhouette reflects equipped loadout (engine, tank, cargo, tool, booster).
  */
 export function drawShipSketch(ctx, loadout = {}, opts = {}) {
   const {
@@ -381,6 +433,7 @@ export function drawShipSketch(ctx, loadout = {}, opts = {}) {
     appliedThrottle = 0,
     status = 'flying',
     separated = false,
+    hasBooster = false,
     boil = 0,
     scale = 1,
   } = opts;
@@ -476,6 +529,18 @@ export function drawShipSketch(ctx, loadout = {}, opts = {}) {
     { x: engX, y: 4.2 }, { x: -5, y: 4.2 },
   ], { color: stroke, fill: INK.paper, width: 1.35, seed: 97, boil, roughness: 0.45 });
   sketchLine(ctx, -5 - tankLen * 0.45, -4, -5 - tankLen * 0.45, 4, { color: INK.ochre, width: 1.4, seed: 98, boil, roughness: 0.3 });
+
+  // Side booster pods when staging is researched and not yet separated
+  if (hasBooster && !separated) {
+    sketchPolygon(ctx, [
+      { x: -4, y: -4.4 }, { x: engX - 1, y: -4.4 },
+      { x: engX - 2, y: -7.2 }, { x: -6, y: -6.8 },
+    ], { color: stroke, fill: INK.paperWarm, width: 1.15, seed: 108, boil, roughness: 0.35 });
+    sketchPolygon(ctx, [
+      { x: -4, y: 4.4 }, { x: engX - 1, y: 4.4 },
+      { x: engX - 2, y: 7.2 }, { x: -6, y: 6.8 },
+    ], { color: stroke, fill: INK.paperWarm, width: 1.15, seed: 109, boil, roughness: 0.35 });
+  }
 
   // Cargo bay
   sketchPolygon(ctx, [

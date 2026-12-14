@@ -7,10 +7,7 @@
  * World coordinates are metres, +y down; ship.angle is radians, zero right.
  * world.bodies and asteroids supply x/y/radius; flight.trajectory supplies
  * coast-only {x,y,time} samples. One uniform projection is used for every body,
- * resource site and trajectory point. Only ship/selection glyphs are screen-size
- * symbols (explicitly not to scale). No invented transfer paths or ship motion.
- * The camera fits home, moon, ship and selected resource site; long escape
- * predictions are clipped rather than shrinking those objects to invisibility.
+ * resource site and trajectory point.
  * Targets retain data-target="planet|moon|belt" for delegated handlers.
  */
 const C = { cream: '#242629', coral: '#cf4a3a', muted: '#7a7e85', navy: '#f8f6ef' };
@@ -59,7 +56,7 @@ export function renderOrbitalMap(container, state = {}, doc = container?.ownerDo
   svg.setAttribute('viewBox', '0 0 1000 760');
   svg.setAttribute('class', 'orbital-map');
   svg.setAttribute('role', 'img');
-  svg.setAttribute('aria-label', '实时轨道航图：母星、月球、飞船与资源目标按实际位置及天体半径绘制；虚线为无推力预测轨迹，飞船符号不按比例。');
+  svg.setAttribute('aria-label', '实时轨道航图：按真实位置与天体半径绘制母星、月球、飞船、小行星与无推力预测轨迹。');
   svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
   svg.style.cssText = 'display:block;width:100%;height:100%;overflow:hidden';
   const id = `orbital-${++chartId}`;
@@ -155,7 +152,7 @@ export function renderOrbitalMap(container, state = {}, doc = container?.ownerDo
     <g stroke="${C.muted}" stroke-width=".8" fill="none"><path d="M58 692v7h${barWidth}v-7M58 696h${barWidth}"/><path d="M911 678v28h28M911 678l-3 6m3-6l3 6M939 706l-6-3m6 3l-6 3"/></g>
     <g class="chart-note"><text x="58" y="719">${scaleMetres >= 1000 ? `${f(scaleMetres / 1000)} km` : `${f(scaleMetres)} m`} / 实际比例</text><text x="895" y="732">X → / Y ↓</text></g>
     <g stroke="${C.coral}" stroke-width="1" stroke-dasharray="5 5"><path d="M352 690h36"/></g>
-    <g class="chart-note"><text x="400" y="694">COAST PREDICTION / 无推力预测</text><text x="352" y="716">BODY RADII TO SCALE · VESSEL SYMBOL ENLARGED</text></g>
+    <g class="chart-note"><text x="400" y="694">COAST PREDICTION / 无推力预测</text><text x="352" y="716">TRUE-SCALE ORBITAL CHART</text></g>
     ${!bodies.length && !ship ? `<text x="360" y="365" class="chart-label">WAITING FOR FLIGHT DATA</text>` : ''}
   `;
   container.replaceChildren(svg);

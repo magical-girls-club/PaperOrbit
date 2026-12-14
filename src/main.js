@@ -34,6 +34,13 @@ const orbitLabel = type => ({
   surface: '地表', suborbital: '亚轨道', elliptic: '椭圆轨道', escape: '逃逸轨道', crashed: '失事',
 })[type] || '待命';
 
+function formatDist(metres) {
+  if (metres == null || !Number.isFinite(metres)) return '—';
+  const abs = Math.abs(metres);
+  if (abs >= 1000) return `${(metres / 1000).toFixed(abs >= 10000 ? 1 : 2)} km`;
+  return `${Math.round(metres)} m`;
+}
+
 function notify(message) {
   if (!message) return;
   document.querySelector('.toast')?.remove();
@@ -43,7 +50,7 @@ function notify(message) {
   el.textContent = message;
   document.body.append(el);
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.remove(), 3200);
+  toastTimer = setTimeout(() => el.remove(), 3400);
 }
 
 function activeMission(s) {
@@ -101,7 +108,7 @@ function renderShell() {
 
   if (!root.querySelector('#paper-stage')) {
     root.innerHTML = `<div class="game-shell ${flying ? 'is-flight' : 'is-hangar'}">
-      <canvas id="paper-stage" class="paper-canvas" aria-label="白纸手绘深空探索舞台"></canvas>
+      <canvas id="paper-stage" class="paper-canvas" aria-label="纸上星航白纸探索舞台"></canvas>
       <div class="hud-layer" data-hud></div>
       <div data-modal-root></div>
     </div>`;
@@ -123,8 +130,8 @@ function renderShell() {
     <div class="hud-row">
       <header class="hud-topbar">
         <div class="brand-mark">
-          <h1>远航工业</h1>
-          <small>ORBITAL SCAVENGER</small>
+          <h1>纸上星航</h1>
+          <small>PAPER ORBIT</small>
         </div>
         <div class="hud-divider"></div>
         <div class="economy-pills">
@@ -160,11 +167,11 @@ function renderShell() {
 
         <section class="paper-card vessel-panel" aria-label="航天器状态">
           <div class="vessel-head">
-            <strong>拾荒者 01</strong>
+            <strong>草图一号</strong>
             <span class="status-pill ${ship.status === 'crashed' ? 'crashed' : ''}" data-live="status">● ${shipStatus}</span>
           </div>
           <div class="metric">
-            <div class="metric-row"><span>推进剂</span><strong data-live="fuel">${num(flying ? ship.fuel : stats.fuel)} / ${num(flying ? ship.maxFuel : stats.fuel)}</strong></div>
+            <div class="metric-row"><span>推进剂</span><strong data-live="fuel">${(flying ? ship.fuel : stats.fuel).toFixed(1)} / ${(flying ? ship.maxFuel : stats.fuel).toFixed(1)} t</strong></div>
             <div class="sketch-bar fuel"><i data-live="fuelbar" style="width:${progress(flying ? fuelPct : 100)}%"></i></div>
           </div>
           <div class="metric">
@@ -173,22 +180,23 @@ function renderShell() {
           </div>
           ${flying ? `
             <div class="mini-stats">
-              <div><small>参考天体 / 高度</small><strong data-live="altitude">${esc(tele.bodyName || '母星')} · ${num(tele.altitude)} m</strong></div>
+              <div><small>参考天体 / 高度</small><strong data-live="altitude">${esc(tele.bodyName || '母星')} · ${formatDist(tele.altitude)}</strong></div>
               <div><small>速度 / 径向</small><strong data-live="velocity">${num(tele.speed)} / ${num(tele.radialSpeed)} m/s</strong></div>
-              <div><small>近拱点 / 远拱点</small><strong data-live="apsides">${num(tele.periapsis)} / ${tele.apoapsis == null ? '—' : num(tele.apoapsis)} m</strong></div>
+              <div><small>近拱点 / 远拱点</small><strong data-live="apsides">${formatDist(tele.periapsis)} / ${formatDist(tele.apoapsis)}</strong></div>
               <div><small>轨道状态</small><strong data-live="orbit">${orbitLabel(tele.orbitType)}</strong></div>
             </div>
+            <div class="aero-line" data-live="aero">对流层 · 动压 0.0 kPa</div>
             <div class="action-stack">
               <button class="sketch-btn primary wide" data-action="collect">${ship.status === 'landed' ? '◇ 采集地表样本' : '◇ 采集样本'}</button>
-              <button class="sketch-btn wide" data-action="return">${s.flight.returning ? '取消返航' : '→ 自动返航'}</button>
+              <button class="sketch-btn wide" data-action="chute">${ship.chuteDeployed ? '☂ 降落伞已展开' : '☂ 部署降落伞'}</button>
               <button class="sketch-btn wide" data-action="recover">↓ 回收航天器</button>
-              ${s.research.includes('staging') ? '<button class="sketch-btn wide" data-action="separate">◇ 分离助推级</button>' : ''}
-              <button class="text-link" data-action="rescue">紧急救援（放弃货物）</button>
+              ${s.research.includes('staging') && !s.flight.separated ? '<button class="sketch-btn wide" data-action="separate">◇ 分离助推级</button>' : ''}
+              <button class="text-link" data-action="terminate">${ship.status === 'crashed' ? '确认失事 · 返回发射台' : '✕ 终止任务'}</button>
             </div>
           ` : `
             <div class="mini-stats">
-              <div><small>飞船质量</small><strong>${Number(stats.mass || 0).toFixed(1)} t</strong></div>
-              <div><small>引擎推力</small><strong>${num(stats.thrust)} kN</strong></div>
+              <div><small>起飞质量 / 推重比</small><strong>${stats.mass.toFixed(1)} t · ${stats.twr.toFixed(2)}</strong></div>
+              <div><small>真空 Δv</small><strong>${num(stats.deltaV)} m/s</strong></div>
             </div>
             <div class="action-stack">
               <button class="sketch-btn primary wide" data-action="launch">↗ 发射航天器</button>
@@ -209,7 +217,7 @@ function renderShell() {
             <button class="sketch-btn small" data-hold="right" aria-label="右转">右</button>
             <button class="sketch-btn small" data-hold="brake" aria-label="逆推制动">刹</button>
             <button class="sketch-btn small" data-action="warp" title="切换时间倍率">时间 ×${warp}</button>
-            <span class="hint" data-live="hint">最近矿石 ${num(resolvedTarget(s)?.distance)} m</span>
+            <span class="hint" data-live="hint">最近矿石 ${formatDist(resolvedTarget(s)?.distance)}</span>
           </div>
         </section>
       ` : `
@@ -238,6 +246,7 @@ function updateHUD(forceDial = false) {
   const stats = game.getStats();
   const rock = resolvedTarget(s);
   const tele = s.flight.telemetry || {};
+  const aero = s.flight.aero || {};
 
   const set = (id, text) => {
     const el = root.querySelector(`[data-live="${id}"]`);
@@ -253,16 +262,33 @@ function updateHUD(forceDial = false) {
 
   const collectButton = root.querySelector('[data-action="collect"]');
   if (collectButton) collectButton.textContent = ship.status === 'landed' ? '◇ 采集地表样本' : '◇ 采集样本';
-  const returnButton = root.querySelector('[data-action="return"]');
-  if (returnButton) returnButton.textContent = s.flight.returning ? '取消返航' : '→ 自动返航';
 
-  set('altitude', `${tele.bodyName || '母星'} · ${num(tele.altitude)} m`);
+  const chuteButton = root.querySelector('[data-action="chute"]');
+  if (chuteButton) chuteButton.textContent = ship.chuteDeployed ? '☂ 降落伞已展开' : '☂ 部署降落伞';
+
+  const termButton = root.querySelector('[data-action="terminate"]');
+  if (termButton) termButton.textContent = ship.status === 'crashed' ? '确认失事 · 返回发射台' : '✕ 终止任务';
+
+  const sepButton = root.querySelector('[data-action="separate"]');
+  if (sepButton && s.flight.separated) sepButton.style.display = 'none';
+
+  set('altitude', `${tele.bodyName || '母星'} · ${formatDist(tele.altitude)}`);
   set('velocity', `${num(tele.speed)} / ${num(tele.radialSpeed)} m/s`);
-  set('apsides', `${num(tele.periapsis)} / ${tele.apoapsis == null ? '—' : num(tele.apoapsis)} m`);
+  set('apsides', `${formatDist(tele.periapsis)} / ${formatDist(tele.apoapsis)}`);
   set('orbit', orbitLabel(tele.orbitType));
-  set('fuel', `${num(ship.fuel)} / ${num(ship.maxFuel)}`);
+  set('fuel', `${ship.fuel.toFixed(1)} / ${ship.maxFuel.toFixed(1)} t`);
   set('cargo', `${num(stats.cargoUsed)} / ${num(ship.capacity)}`);
-  set('hint', `最近矿石 ${num(rock?.distance)} m`);
+  set('hint', `最近矿石 ${formatDist(rock?.distance)}`);
+
+  const aeroEl = root.querySelector('[data-live="aero"]');
+  if (aeroEl) {
+    const qKpa = ((aero.dynamicPressure || 0) / 1000).toFixed(1);
+    const heat = Math.round(ship.heat || 0);
+    aeroEl.textContent = aero.density > 0
+      ? `${aero.layer} · 动压 ${qKpa} kPa · M ${(aero.mach || 0).toFixed(1)}${heat > 5 ? ` · 热负荷 ${heat}%` : ''}`
+      : `真空环境${heat > 5 ? ` · 冷却中 ${heat}%` : ''}`;
+    aeroEl.classList.toggle('hot', heat >= 45);
+  }
 
   const fuelbar = root.querySelector('[data-live="fuelbar"]');
   const cargobar = root.querySelector('[data-live="cargobar"]');
@@ -272,7 +298,9 @@ function updateHUD(forceDial = false) {
   set('throttle-command', `${num((ship.throttle || 0) * 100)}%`);
   set('actual-throttle', `${num((ship.appliedThrottle || 0) * 100)}%`);
   set('attitude-rate', `${((ship.angularVelocity || 0) * 180 / Math.PI).toFixed(1)} °/s`);
-  set('guidance', s.flight.returning ? '返航辅助' : (pointerHeld.brake || heldKeys.has(' ') || heldKeys.has('s') || heldKeys.has('arrowdown')) ? '逆推辅助' : '手动');
+  const sasModeNames = { off: '手动', damp: 'SAS 阻尼', prograde: '顺行锁定', retrograde: '逆行锁定' };
+  const activeBrake = pointerHeld.brake || heldKeys.has(' ') || heldKeys.has('s') || heldKeys.has('arrowdown');
+  set('guidance', activeBrake ? '逆推制动' : (sasModeNames[ship.sasMode] || '手动'));
 
   root.querySelectorAll('[data-throttle]').forEach(input => {
     if (document.activeElement !== input) input.value = Math.round((ship.throttle || 0) * 100);
@@ -280,6 +308,9 @@ function updateHUD(forceDial = false) {
   root.querySelectorAll('[data-action="sas"]').forEach(button => {
     button.textContent = `SAS ${ship.sas ? '开' : '关'}`;
     button.setAttribute('aria-pressed', String(!!ship.sas));
+  });
+  root.querySelectorAll('[data-sas-mode]').forEach(button => {
+    button.setAttribute('aria-pressed', String(ship.sasMode === button.dataset.sasMode));
   });
 
   if (forceDial || s.phase === 'flight') {
@@ -341,7 +372,7 @@ function renderModal() {
 
   if (modal === 'missions') {
     title = '任务合约';
-    body = `<p>完成目标后领取合约奖励。每一份样本都让公司离更远的星空更近一步。</p>
+    body = `<p>完成飞行与科研目标后领取合约报酬，逐步迈向卫星与深空矿带。</p>
       <div class="cards">${MISSIONS.map(m => {
         const value = s.stats[m.metric] || 0;
         const claimed = s.claimedMissions.includes(m.id);
@@ -358,7 +389,7 @@ function renderModal() {
       }).join('')}</div>`;
   } else if (modal === 'research') {
     title = '科技研发中心';
-    body = `<p>用回收样本和完成合约获得的科研点解锁新能力。当前科研点：<b>${num(s.science)} SP</b></p>
+    body = `<p>利用回收样本与合约报酬积累的科研点解锁先进推进与结构技术。当前科研点：<b>${num(s.science)} SP</b></p>
       <div class="cards">${RESEARCH.map(r => {
         const done = s.research.includes(r.id);
         return `<div class="itemcard ${done ? 'selected' : ''}">
@@ -370,21 +401,20 @@ function renderModal() {
             <button class="sketch-btn small" data-research="${r.id}" ${done || s.science < r.cost ? 'disabled' : ''}>${done ? '已解锁' : '研发'}</button>
           </div>
         </div>`;
-      }).join('')}</div>
-      <p style="margin-top:16px">级间分离在本演示中会冻结分离级的位置并提高主船推力；暂不支持切换控制或单独回收分离级。</p>`;
+      }).join('')}</div>`;
   } else if (modal === 'help') {
     title = '飞行指南';
-    body = `<p>欢迎来到远航工业。整个宇宙都在这张铅画纸上——先从近地矿石开始，熟悉轨道飞行与回收的完整循环。</p>
+    body = `<p>欢迎加入「纸上星航」。母星半径 60 km（9.81 m/s²），被 12 km 稠密大气层包裹；卫星 · 静海在 420 km 轨道运行。</p>
       <div class="info-list">
-        <div class="info-line"><b>01 / 组装与发射</b><span>在机库选择模块并预览轮廓，点击「发射航天器」点火升空。</span></div>
-        <div class="info-line"><b>02 / 推力与姿态</b><span>按住 <span class="kbd">W</span> / <span class="kbd">↑</span> 临时满推力；滑杆或 <span class="kbd">Z</span>/<span class="kbd">X</span> 设置持续油门；<span class="kbd">A</span>/<span class="kbd">D</span> 施加转向力矩，<span class="kbd">T</span> 切换 SAS 阻尼，<span class="kbd">空格</span> 相对参考天体逆推制动。</span></div>
-        <div class="info-line"><b>03 / 采集与着陆</b><span>点击小行星可锁定目标，进入采集圈按 <span class="kbd">E</span> 采样；在母星或卫星表面以不超过 12 m/s 触地可安全着陆并采集地表样本。</span></div>
-        <div class="info-line"><b>04 / 回收与镜头</b><span>滚轮缩放、拖拽平移纸面；进入母星 270 m 回收区且速度 ≤ 12 m/s 可回收结算。</span></div>
+        <div class="info-line"><b>01 / 发射升空</b><span>确认起飞推重比 TWR > 1.0，在发射台推满油门（<span class="kbd">W</span> / <span class="kbd">Z</span> 或滑杆）离地起飞。</span></div>
+        <div class="info-line"><b>02 / 重力转弯</b><span>穿过稠密大气时保持小迎角逐渐向右倾转，降低气动阻力并积累切向轨道速度。</span></div>
+        <div class="info-line"><b>03 / 姿态与制动</b><span><span class="kbd">A</span>/<span class="kbd">D</span> 施加反作用轮力矩，<span class="kbd">T</span> 切换 SAS，点击「顺行/逆行」自动对齐速度矢量；<span class="kbd">空格</span> 自动逆推制动。</span></div>
+        <div class="info-line"><b>04 / 再入与开伞</b><span>高速再入会产生气动加热；高度降至 5,000 m 以下且空速低于 300 m/s 时按 <span class="kbd">P</span> 展开降落伞平稳着陆后回收。</span></div>
       </div>`;
   } else if (modal === 'settings') {
     title = '设置与航行日志';
     const logs = (s.log || []).slice(0, 10);
-    body = `<p>进度自动保存在当前浏览器中。清除存档将重置资金、科技、任务和航行记录。</p>
+    body = `<p>航行进度自动保存在当前浏览器中。清除存档将重置资金、科技、任务与飞行日志。</p>
       <div class="info-line"><b>当前存档</b><span>发射 ${s.stats.launches} 次 / 回收 ${s.stats.recovered} 单位矿物</span></div>
       <div class="log-list" aria-label="最近航行日志">${logs.length ? logs.map(l => `<div class="logline"><time>${num(l.time)}s</time><span>${esc(l.message)}</span></div>`).join('') : '<div class="logline"><time>0s</time><span>等待首次发射记录。</span></div>'}</div>`;
     foot = '<span>此操作不可撤销</span><button class="sketch-btn" data-action="reset">重新开始</button>';
@@ -394,7 +424,7 @@ function renderModal() {
   overlay.className = 'overlay';
   overlay.innerHTML = `<section class="modal" role="dialog" aria-modal="true" aria-label="${title}">
     <header class="modalhead">
-      <div><div class="eyebrow">ORBITAL SCAVENGER</div><h2>${title}</h2></div>
+      <div><div class="eyebrow">PAPER ORBIT</div><h2>${title}</h2></div>
       <button class="close" data-close aria-label="关闭">×</button>
     </header>
     <div class="modalbody">${body}</div>
@@ -408,6 +438,14 @@ function clearHolds() {
   pointerHeld.thrust = false;
   pointerHeld.brake = false;
   pointerHeld.turn = 0;
+}
+
+function nextWarpValue() {
+  const inAtmo = (game.state.flight?.aero?.density || 0) > 0;
+  const maxAllowed = inAtmo ? 5 : 500;
+  const seq = [1, 5, 20, 100, 500].filter(v => v <= maxAllowed);
+  const idx = seq.indexOf(warp);
+  return seq[(idx + 1) % seq.length] || 1;
 }
 
 root.addEventListener('click', e => {
@@ -438,6 +476,11 @@ root.addEventListener('click', e => {
     act(() => game.research(target.dataset.research));
     return;
   }
+  if (target.dataset.sasMode) {
+    const next = game.state.ship.sasMode === target.dataset.sasMode ? 'damp' : target.dataset.sasMode;
+    act(() => game.setSASMode(next), { rebuild: false });
+    return;
+  }
   switch (target.dataset.action) {
     case 'launch':
       warp = 1;
@@ -457,14 +500,18 @@ root.addEventListener('click', e => {
       }
       break;
     }
-    case 'return':
-      act(() => (game.state.flight.returning ? game.cancelReturn() : game.returnHome()), { rebuild: false });
+    case 'chute':
+      act(() => game.deployChute(), { rebuild: false });
       break;
     case 'recover':
       act(() => game.recover());
       break;
-    case 'rescue':
-      if (confirm('紧急救援会放弃本次全部货物，确定继续吗？')) act(() => game.rescue());
+    case 'terminate':
+      if (game.state.ship.status === 'crashed' || confirm('终止任务将报废当前在轨飞船并丢失未回收货物，确定返回发射台吗？')) {
+        warp = 1;
+        stage?.clearTrail();
+        act(() => game.terminateMission());
+      }
       break;
     case 'separate':
       act(() => game.separate(), { rebuild: false });
@@ -473,12 +520,13 @@ root.addEventListener('click', e => {
       if (confirm('确定清除当前进度并重新开始吗？')) {
         modal = null;
         selectedTargetId = null;
+        warp = 1;
         stage?.clearTrail();
         act(() => game.reset());
       }
       break;
     case 'warp':
-      warp = warp === 1 ? 2 : warp === 2 ? 5 : 1;
+      warp = nextWarpValue();
       target.textContent = '时间 ×' + warp;
       break;
     case 'cut-throttle':
@@ -555,7 +603,7 @@ window.addEventListener('keydown', e => {
   if (modal || game.state.phase !== 'flight' || e.target.matches('input,textarea,select')) return;
 
   const key = e.key.toLowerCase();
-  if (['w', 'arrowup', 'a', 'arrowleft', 'd', 'arrowright', 's', 'arrowdown', ' ', 'e', 'shift', 'control', 'z', 'x', 't'].includes(key)) {
+  if (['w', 'arrowup', 'a', 'arrowleft', 'd', 'arrowright', 's', 'arrowdown', ' ', 'e', 'p', 'shift', 'control', 'z', 'x', 't'].includes(key)) {
     e.preventDefault();
   }
   heldKeys.add(key);
@@ -564,12 +612,13 @@ window.addEventListener('keydown', e => {
     const rock = resolvedTarget(game.state);
     const res = act(() => game.collect(), { rebuild: false });
     if (res?.ok) {
-      const msg = res.message.match(/\+\d+\s*\S+/)?.[0] || '+样本';
+      const msg = res.message.match(/\+\d+\s*[^\s，,]+/)?.[0] || '+样本';
       const wx = game.state.ship.status === 'landed' ? game.state.ship.x : (rock?.x ?? game.state.ship.x);
       const wy = game.state.ship.status === 'landed' ? game.state.ship.y : (rock?.y ?? game.state.ship.y);
       stage?.triggerMine(wx, wy, msg);
     }
   }
+  if (key === 'p') act(() => game.deployChute(), { rebuild: false });
   if (key === 'z') {
     const res = game.setThrottle(1, { silent: true });
     game.save();
@@ -604,6 +653,7 @@ window.addEventListener('keyup', e => {
 let previous = performance.now();
 let wasFlight = game.state.phase === 'flight';
 let previousStatus = game.state.ship.status;
+let wasInAtmo = true;
 let lastHudSync = 0;
 let lastSave = previous;
 
@@ -621,6 +671,21 @@ function frame(now) {
   previous = now;
 
   if (!modal) {
+    // Safety-clamp high warp in atmosphere or active burn
+    const inAtmo = (game.state.flight?.aero?.density || 0) > 0;
+    if (inAtmo && warp > 5) {
+      warp = 5;
+      const wb = root.querySelector('[data-action="warp"]');
+      if (wb) wb.textContent = `时间 ×${warp}`;
+    }
+    if (!wasInAtmo && inAtmo && warp > 5) {
+      warp = 1;
+      const wb = root.querySelector('[data-action="warp"]');
+      if (wb) wb.textContent = '时间 ×1';
+      notify('进入大气层，时间倍率已自动降至 1×');
+    }
+    wasInAtmo = inAtmo;
+
     game.tick(dt * warp, currentInput());
   }
 
@@ -634,7 +699,12 @@ function frame(now) {
     renderShell();
   } else if (flying && s.ship.status !== previousStatus) {
     if (s.ship.status === 'crashed') stage?.triggerCrash(s.ship.x, s.ship.y);
-    if (['landed', 'crashed'].includes(s.ship.status)) notify(s.lastMessage);
+    if (['landed', 'crashed'].includes(s.ship.status)) {
+      warp = 1;
+      const wb = root.querySelector('[data-action="warp"]');
+      if (wb) wb.textContent = '时间 ×1';
+      notify(s.lastMessage);
+    }
     updateHUD(true);
   } else if (flying && !modal && now - lastHudSync > 50) {
     updateHUD(true);
