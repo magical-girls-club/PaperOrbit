@@ -1,7 +1,8 @@
 /**
  * Full-viewport 60fps white-paper pencil-animation stage for Paper Orbit.
  * Supports true planetary scale (60 km Home, 12 km atmosphere, 420 km Moon),
- * smooth altitude-adaptive camera, Pe/Ap markers, reentry plasma & parachute.
+ * logarithmic multi-order-of-magnitude zoom, zero-lag focus anchoring,
+ * Pe/Ap markers, reentry plasma & parachute.
  */
 import {
   INK, hash, createPaperPattern, sketchLine, sketchPolyline, sketchCircle,
@@ -11,6 +12,9 @@ import {
 
 const FONT_MONO = "'IBM Plex Mono', 'SFMono-Regular', ui-monospace, Consolas, monospace";
 const FONT_HAND = "'LXGW WenKai', 'PingFang SC', 'Microsoft YaHei', sans-serif";
+const MIN_SCALE = 0.00018;
+const MAX_SCALE = 4.0;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 function generateStars(count = 130) {
   return Array.from({ length: count }, (_, i) => ({
@@ -28,7 +32,7 @@ function formatDist(metres) {
   return `${Math.round(metres)} m`;
 }
 
-export function createStage(canvas, { onSelectTarget } = {}) {
+export function createStage(canvas, { onSelectTarget, onFocusChange } = {}) {
   const ctx = canvas.getContext('2d');
   const paperPattern = createPaperPattern(ctx);
   const stars = generateStars(120);
@@ -38,13 +42,17 @@ export function createStage(canvas, { onSelectTarget } = {}) {
   let height = 720;
   let dpr = 1;
 
-  let mode = 'auto'; // 'auto' | 'overview'
+  // Camera state
+  let focus = 'ship'; // 'ship' | 'home' | 'moon' | 'system'
+  let autoZoom = true;
+  let targetScale = 1.85;
+  let camScale = 1.85;
   let camX = 0;
-  let camY = -60018;
-  let camScale = 1.6;
-  let userZoom = 1;
+  let camY = -60020;
   let panX = 0;
   let panY = 0;
+  let transX = 0;
+  let transY = 0;
   let initialized = false;
 
   const trail = [];
@@ -77,46 +85,93 @@ export function createStage(canvas, { onSelectTarget } = {}) {
     y: camY + (sy - height * 0.5) / camScale,
   });
 
-  function computeDesiredCamera(state) {
-    const bodies = state.world?.bodies || [];
-    const ship = state.ship;
-    const target = state.target;
+  function anchorPos(state, f = focus) {
+    const bodies = state?.world?.bodies || [];
+    const home = bodies.find(b => b.id === 'home') || { x: 0, y: 0, radius: 60000 };
+    const moon = bodies.find(b => b.id === 'moon') || { x: 420000, y: 0, radius: 16000 };
+    const ship = state?.ship;
 
-    if (mode === 'overview') {
-      const pts = [...bodies, ship, target].filter(p => p && Number.isFinite(p.x) && Number.isFinite(p.y));
-      if (!pts.length) return { x: 0, y: 0, scale: 0.001 };
-      const rad = p => Math.max(0, Number.isFinite(p.radius) ? p.radius : 0);
-      const left = Math.min(...pts.map(p => p.x - rad(p)));
-      const right = Math.max(...pts.map(p => p.x + rad(p)));
-      const top = Math.min(...pts.map(p => p.y - rad(p)));
-      const bottom = Math.max(...pts.map(p => p.y + rad(p)));
-      const availW = Math.max(240, width - (width < 700 ? 60 : 320));
-      const availH = Math.max(200, height - (width < 700 ? 270 : 190));
-      const spanW = Math.max(180000, right - left);
-      const spanH = Math.max(180000, bottom - top);
-      const scale = Math.min(availW / spanW, availH / spanH) * userZoom;
-      return { x: (left + right) * 0.5 + panX, y: (top + bottom) * 0.5 + panY, scale };
-    }
-
-    if (state.phase === 'hangar') {
-      const home = bodies.find(b => b.id === 'home') || { radius: 60000 };
-      const padScale = width < 700 ? 1.55 : 1.95;
+    if (f === 'home') return { x: home.x, y: home.y };
+    if (f === 'moon') return { x: moon.x, y: moon.y };
+    if (f === 'system') return { x: home.x, y: home.y };
+    if (ship) {
       return {
-        x: panX,
-        y: -(home.radius + 22) + panY,
-        scale: Math.max(0.0005, Math.min(4.0, padScale * userZoom)),
+        x: ship.x,
+        y: ship.y + (state.phase === 'hangar' ? -14 : 0),
       };
     }
+    return { x: 0, y: -(home.radius + 20) };
+  }
 
+  function computeAutoScale(state) {
+    if (state.phase === 'hangar') {
+      return width < 700 ? 1.45 : 1.85;
+    }
     const alt = Math.max(0, state.flight?.telemetry?.altitude ?? 0);
-    const adaptive = Math.max(0.0009, Math.min(1.75, 190 / (alt + 125)));
-    const mobileFactor = width < 700 ? 0.78 : 1;
-    const offsetY = (width < 700 ? 38 : 8) / (adaptive * mobileFactor * userZoom);
-    return {
-      x: (ship?.x || 0) + panX,
-      y: (ship?.y || 0) + offsetY + panY,
-      scale: Math.max(0.0003, Math.min(4.0, adaptive * mobileFactor * userZoom)),
-    };
+    const adaptive = clamp(190 / (alt + 125), 0.0009, 1.75);
+    return clamp(adaptive * (width < 700 ? 0.78 : 1), MIN_SCALE, MAX_SCALE);
+  }
+
+  function computePresetScale(state, f) {
+    const bodies = state?.world?.bodies || [];
+    const moon = bodies.find(b => b.id === 'moon');
+    const asteroids = state?.asteroids || [];
+
+    if (f === 'system') {
+      const maxOrbit = Math.max(
+        580000,
+        (moon?.orbitRadius || 420000) + (moon?.radius || 16000),
+        ...asteroids.map(r => (r.orbitRadius || 0) + (r.radius || 0))
+      );
+      const availW = Math.max(240, width - (width < 700 ? 40 : 240));
+      const availH = Math.max(220, height - (width < 700 ? 290 : 170));
+      return clamp(Math.min(availW / (maxOrbit * 2.15), availH / (maxOrbit * 2.15)), MIN_SCALE, MAX_SCALE);
+    }
+    if (f === 'home') {
+      return clamp(Math.min(width, height) / 230000, MIN_SCALE, MAX_SCALE);
+    }
+    if (f === 'moon') {
+      return clamp(Math.min(width, height) / 180000, MIN_SCALE, MAX_SCALE);
+    }
+    return computeAutoScale(state);
+  }
+
+  function setFocus(nextFocus, { fit = true } = {}) {
+    const valid = ['ship', 'home', 'moon', 'system'].includes(nextFocus) ? nextFocus : 'ship';
+    const prevX = camX;
+    const prevY = camY;
+    focus = valid;
+    panX = 0;
+    panY = 0;
+    if (lastState) {
+      const nextAnchor = anchorPos(lastState, valid);
+      transX = prevX - nextAnchor.x;
+      transY = prevY - nextAnchor.y;
+    }
+    if (fit) {
+      autoZoom = valid === 'ship';
+      if (lastState) {
+        targetScale = computePresetScale(lastState, valid);
+      }
+    }
+    onFocusChange?.(focus);
+  }
+
+  function zoomBy(factor, centerScreen = null) {
+    autoZoom = false;
+    const prevTarget = targetScale;
+    targetScale = clamp(targetScale * factor, MIN_SCALE, MAX_SCALE);
+    if (centerScreen && (panX !== 0 || panY !== 0)) {
+      const ratio = 1 - prevTarget / targetScale;
+      const wx = (centerScreen.x - width * 0.5) / camScale;
+      const wy = (centerScreen.y - height * 0.5) / camScale;
+      panX += wx * ratio;
+      panY += wy * ratio;
+    }
+  }
+
+  function resetView() {
+    setFocus('ship', { fit: true });
   }
 
   function spawnExhaust(ship) {
@@ -207,8 +262,9 @@ export function createStage(canvas, { onSelectTarget } = {}) {
 
   canvas.addEventListener('wheel', (e) => {
     e.preventDefault();
-    const factor = e.deltaY < 0 ? 1.18 : 1 / 1.18;
-    userZoom = Math.max(0.05, Math.min(12, userZoom * factor));
+    const rect = canvas.getBoundingClientRect();
+    const factor = clamp(Math.exp(-e.deltaY * 0.0018), 0.75, 1.35);
+    zoomBy(factor, { x: e.clientX - rect.left, y: e.clientY - rect.top });
   }, { passive: false });
 
   canvas.addEventListener('pointerdown', (e) => {
@@ -268,8 +324,21 @@ export function createStage(canvas, { onSelectTarget } = {}) {
     }
   });
 
+  canvas.addEventListener('dblclick', (e) => {
+    if (!lastState?.world?.bodies) return;
+    const rect = canvas.getBoundingClientRect();
+    const w = toWorld(e.clientX - rect.left, e.clientY - rect.top);
+    for (const body of lastState.world.bodies) {
+      const hitR = Math.max(body.radius, 24 / camScale);
+      if (Math.hypot(body.x - w.x, body.y - w.y) <= hitR) {
+        setFocus(body.id, { fit: true });
+        break;
+      }
+    }
+  });
+
   function drawSmartLabel(bx, by, r, title, subtitle, seed, boil) {
-    if (r > 1200) return; // Zoomed onto surface; label not needed
+    if (r > 1200) return;
     const flipLeft = bx + r + 150 > width;
     const rawLx = flipLeft ? bx - r - 20 : bx + r + 24;
     if (flipLeft && rawLx < 95) {
@@ -331,15 +400,24 @@ export function createStage(canvas, { onSelectTarget } = {}) {
     lastState = state;
     const boil = reducedMotion ? 0 : Math.floor(nowMs / 125) % 3;
 
-    const desired = computeDesiredCamera(state);
+    const anchor = anchorPos(state, focus);
     if (!initialized) {
-      camX = desired.x; camY = desired.y; camScale = desired.scale;
+      targetScale = computeAutoScale(state);
+      camScale = targetScale;
+      camX = anchor.x;
+      camY = anchor.y;
       initialized = true;
     } else {
-      const k = Math.min(1, dt * 7);
-      camX += (desired.x - camX) * k;
-      camY += (desired.y - camY) * k;
-      camScale += (desired.scale - camScale) * k;
+      if (autoZoom && focus === 'ship') {
+        targetScale = computeAutoScale(state);
+      }
+      const blend = 1 - Math.exp(-10 * dt);
+      camScale = Math.exp(Math.log(camScale) + (Math.log(targetScale) - Math.log(camScale)) * blend);
+      const decay = Math.exp(-9 * dt);
+      transX *= decay;
+      transY *= decay;
+      camX = anchor.x + panX + transX;
+      camY = anchor.y + panY + transY;
     }
 
     const ship = state.ship;
@@ -382,7 +460,6 @@ export function createStage(canvas, { onSelectTarget } = {}) {
     ctx.fillStyle = paperPattern || INK.paper;
     ctx.fillRect(0, 0, width, height);
 
-    // Gentle sky-blue atmospheric paper wash when near Home's surface
     const atmoRatio = state.flight?.aero?.pressureRatio ?? (state.phase === 'hangar' ? 1 : 0);
     if (atmoRatio > 0.01 && camScale > 0.015) {
       ctx.fillStyle = `rgba(45, 104, 158, ${(0.055 * atmoRatio).toFixed(4)})`;
@@ -398,13 +475,13 @@ export function createStage(canvas, { onSelectTarget } = {}) {
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, width, height);
 
-    // 2. Parallaxed background pencil stars (fade near bright low-altitude atmosphere)
+    // 2. Parallaxed background pencil stars
     const starAlpha = 1 - Math.min(0.65, atmoRatio * 0.65);
     ctx.save();
     ctx.globalAlpha = starAlpha;
     for (const st of stars) {
-      const px = ((st.nx * width - camX * 0.004) % width + width) % width;
-      const py = ((st.ny * height - camY * 0.004) % height + height) % height;
+      const px = ((st.nx * width - camX * 0.0005) % width + width) % width;
+      const py = ((st.ny * height - camY * 0.0005) % height + height) % height;
       sketchCrossStar(ctx, px, py, st.size, st.variant, st.seed, boil);
     }
     ctx.restore();
@@ -413,20 +490,28 @@ export function createStage(canvas, { onSelectTarget } = {}) {
     const home = bodies.find(b => b.id === 'home');
     const moon = bodies.find(b => b.id === 'moon');
 
-    // 3. Moon orbit ring & SOI
+    // 3. Moon orbit ring, SOI & outer asteroid belt boundary in system view
     if (home && moon) {
       const hPos = toScreen(home.x, home.y);
       const orbitR = Math.hypot(moon.x - home.x, moon.y - home.y) * camScale;
       if (orbitR > 10 && orbitR < Math.max(width, height) * 6) {
         sketchCircle(ctx, hPos.x, hPos.y, orbitR, {
-          color: INK.faint, width: 1, dash: [4, 7], roughness: 0.7, seed: 3, boil, alpha: 0.75,
+          color: INK.faint, width: 1, dash: [4, 7], roughness: 0.7, seed: 3, boil, alpha: 0.8,
         });
+      }
+      if (camScale < 0.0025) {
+        const beltR = 566000 * camScale;
+        if (beltR > 20 && beltR < Math.max(width, height) * 3) {
+          sketchCircle(ctx, hPos.x, hPos.y, beltR, {
+            color: INK.faint, width: 0.9, dash: [2, 8], roughness: 0.6, seed: 6, boil, alpha: 0.55,
+          });
+        }
       }
       const mPos = toScreen(moon.x, moon.y);
       const soiR = 71000 * camScale;
-      if (soiR > 16 && soiR < Math.max(width, height) * 2) {
+      if (soiR > 14 && soiR < Math.max(width, height) * 2) {
         sketchCircle(ctx, mPos.x, mPos.y, soiR, {
-          color: INK.blue, width: 0.9, dash: [3, 6], roughness: 0.5, seed: 5, boil, alpha: 0.32,
+          color: INK.blue, width: 0.9, dash: [3, 6], roughness: 0.5, seed: 5, boil, alpha: 0.35,
         });
       }
     }
@@ -477,7 +562,7 @@ export function createStage(canvas, { onSelectTarget } = {}) {
     for (let i = 0; i < (state.asteroids || []).length; i++) {
       const rock = state.asteroids[i];
       const rp = toScreen(rock.x, rock.y);
-      const rr = Math.max(3.5, rock.radius * camScale);
+      const rr = Math.max(3, rock.radius * camScale);
       if (rp.x + rr < -40 || rp.x - rr > width + 40 || rp.y + rr < -40 || rp.y - rr > height + 40) continue;
 
       const isTarget = target && target.id === rock.id;
@@ -531,7 +616,7 @@ export function createStage(canvas, { onSelectTarget } = {}) {
         roughness: 0.4,
         seed: 55,
         boil,
-        alpha: 0.5,
+        alpha: 0.45,
       });
       if (inRange) {
         const reachR = ((target.radius || 260) + (state.world?.miningReach || 2000)) * camScale;
@@ -550,7 +635,6 @@ export function createStage(canvas, { onSelectTarget } = {}) {
       const br = Math.max(4, body.radius * camScale);
       const isHome = body.id === 'home';
 
-      // Atmosphere halo around Home
       if (isHome && body.atmoHeight) {
         const atmoR = (body.radius + body.atmoHeight) * camScale;
         if (atmoR > br + 2 && atmoR < Math.max(width, height) * 8) {
@@ -569,7 +653,6 @@ export function createStage(canvas, { onSelectTarget } = {}) {
       }
 
       if (br > 1400) {
-        // Zoomed near surface: draw smooth curved horizon arc
         if (bp.y - br < height + 80) {
           ctx.save();
           ctx.beginPath();
@@ -586,19 +669,21 @@ export function createStage(canvas, { onSelectTarget } = {}) {
           color: INK.graphite,
           fill: INK.paper,
           width: 1.75,
-          roughness: 1.0,
+          roughness: Math.min(1.0, br * 0.12),
           seed: isHome ? 201 : 202,
           boil,
           passes: 2,
         });
-        sketchHatchCircle(ctx, bp.x, bp.y, br, {
-          spacing: Math.max(4.5, Math.min(9, br * 0.085)),
-          color: INK.graphiteSoft,
-          alpha: 0.28,
-          crescent: true,
-          seed: isHome ? 211 : 212,
-          boil,
-        });
+        if (br > 8) {
+          sketchHatchCircle(ctx, bp.x, bp.y, br, {
+            spacing: Math.max(4.5, Math.min(9, br * 0.085)),
+            color: INK.graphiteSoft,
+            alpha: 0.28,
+            crescent: true,
+            seed: isHome ? 211 : 212,
+            boil,
+          });
+        }
         if (br > 18) {
           if (isHome) {
             sketchPolygon(ctx, [
@@ -615,7 +700,6 @@ export function createStage(canvas, { onSelectTarget } = {}) {
         }
       }
 
-      // Launchpad gantry tower & waving ground crew when zoomed near Home pad
       if (isHome && camScale > 0.15) {
         const pad = toScreen(0, -body.radius);
         if (pad.x > -100 && pad.x < width + 100 && pad.y > -100 && pad.y < height + 160) {
@@ -623,9 +707,7 @@ export function createStage(canvas, { onSelectTarget } = {}) {
           const gx = pad.x - 22 * gScale;
           const gy = pad.y;
           const gh = 54 * gScale;
-          // Concrete pad slab
           sketchLine(ctx, pad.x - 28 * gScale, gy, pad.x + 34 * gScale, gy, { color: INK.graphite, width: 2, seed: 227, boil });
-          // Launch gantry
           sketchLine(ctx, gx - 6 * gScale, gy, gx - 4 * gScale, gy - gh, { color: INK.graphiteSoft, width: 1.25, seed: 230, boil });
           sketchLine(ctx, gx + 5 * gScale, gy, gx + 3 * gScale, gy - gh, { color: INK.graphiteSoft, width: 1.25, seed: 231, boil });
           sketchLine(ctx, gx - 5 * gScale, gy - gh * 0.65, gx + 14 * gScale, gy - gh * 0.65, { color: INK.guide, width: 1, seed: 232, boil });
@@ -659,8 +741,9 @@ export function createStage(canvas, { onSelectTarget } = {}) {
       ctx.restore();
     }
 
-    // 10. Doodle particles
+    // 10. Doodle particles (suppress tiny exhaust smoke in planetary/system view)
     for (const p of particles) {
+      if (p.kind === 'smoke' && camScale <= 0.03) continue;
       const sp = toScreen(p.x, p.y);
       const ratio = 1 - p.life / p.maxLife;
       if (p.kind === 'smoke') {
@@ -674,13 +757,19 @@ export function createStage(canvas, { onSelectTarget } = {}) {
       }
     }
 
-    // 11. Ship + Parachute + Reentry Glow + Landed Astronaut Flag
+    // 11. Ship + Locator Ring + Parachute + Reentry Glow + Landed Astronaut Flag
     if (ship) {
       const sp = toScreen(ship.x, ship.y);
-      const shipScale = Math.max(0.85, Math.min(1.5, 0.8 + camScale * 0.35));
+      const shipScale = Math.max(0.75, Math.min(1.5, 0.75 + camScale * 0.35));
       const hasBooster = state.phase === 'hangar'
         ? state.research.includes('staging')
         : (state.research.includes('staging') && !state.flight?.separated);
+
+      if (camScale < 0.02) {
+        sketchCircle(ctx, sp.x, sp.y, 14, {
+          color: INK.red, width: 1.15, dash: [4, 4], roughness: 0.4, seed: 501, boil, alpha: 0.85,
+        });
+      }
 
       ctx.save();
       ctx.translate(sp.x, sp.y);
@@ -724,7 +813,7 @@ export function createStage(canvas, { onSelectTarget } = {}) {
         ctx.fillStyle = ship.status === 'crashed' ? INK.red : INK.graphiteSoft;
         ctx.font = `600 10px ${FONT_MONO}`;
         ctx.textAlign = 'left';
-        ctx.fillText('草图一号', sp.x + 22, sp.y - 16);
+        ctx.fillText('草图一号', sp.x + 20, sp.y - 16);
         ctx.restore();
       }
     }
@@ -749,7 +838,7 @@ export function createStage(canvas, { onSelectTarget } = {}) {
     const scaleMetres = ([5, 2, 1].find(n => n * pow <= rawMetres) || 1) * pow;
     const barW = scaleMetres * camScale;
     const barX = width * 0.5 - barW * 0.5;
-    const barY = height - (width < 700 ? 215 : 24);
+    const barY = height - (width < 700 ? 235 : 24);
     if (barY > 100 && Number.isFinite(barW) && barW > 12) {
       sketchPolyline(ctx, [
         { x: barX, y: barY - 4 },
@@ -774,17 +863,15 @@ export function createStage(canvas, { onSelectTarget } = {}) {
     triggerMine,
     triggerCrash,
     clearTrail,
-    getMode: () => mode,
+    setFocus,
+    getFocus: () => focus,
+    getScale: () => camScale,
+    getMode: () => (focus === 'system' ? 'overview' : 'auto'),
     setMode(next) {
-      mode = next === 'overview' ? 'overview' : 'auto';
-      panX = 0; panY = 0; userZoom = 1;
+      setFocus(next === 'overview' ? 'system' : 'ship', { fit: true });
     },
-    zoomBy(factor) {
-      userZoom = Math.max(0.05, Math.min(12, userZoom * factor));
-    },
-    resetView() {
-      panX = 0; panY = 0; userZoom = 1;
-    },
+    zoomBy,
+    resetView,
     destroy() {
       ro?.disconnect();
     },

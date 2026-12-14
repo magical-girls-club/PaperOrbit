@@ -524,8 +524,27 @@ input:focus-visible {
 .camera-controls {
   pointer-events: auto;
   display: flex;
-  gap: 5px;
+  gap: 4px;
   align-items: center;
+  flex-wrap: wrap;
+}
+
+.camera-controls [aria-pressed="true"] {
+  background: #e3eff8;
+  border-color: var(--blue);
+  color: var(--blue);
+}
+
+.warp-group {
+  display: inline-flex;
+  align-items: stretch;
+  gap: 2px;
+}
+
+.warp-readout {
+  min-width: 40px;
+  font: 700 10px var(--font-mono);
+  text-align: center;
 }
 
 .toast {
@@ -837,8 +856,19 @@ input:focus-visible {
     padding: 8px 4px;
   }
 
+  .hud-row.bottom {
+    flex-direction: column-reverse;
+    align-items: stretch;
+    gap: 6px;
+  }
+
   .camera-controls {
-    display: none;
+    justify-content: center;
+  }
+
+  .camera-controls .sketch-btn {
+    padding: 5px 8px;
+    font-size: 10px;
   }
 
   .cards {

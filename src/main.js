@@ -119,6 +119,11 @@ function renderShell() {
         const rock = game.state.asteroids.find(a => a.id === selectedTargetId);
         if (rock) notify(`已锁定目标：${({ iron: '铁矿', ice: '冰晶', crystal: '稀有晶体' })[rock.resource] || '小行星'}`);
       },
+      onFocusChange(f) {
+        root.querySelectorAll('[data-focus]').forEach(btn => {
+          btn.setAttribute('aria-pressed', String(btn.dataset.focus === f));
+        });
+      },
     });
   } else {
     const shell = root.querySelector('.game-shell');
@@ -216,7 +221,11 @@ function renderShell() {
             <button class="sketch-btn small" data-hold="thrust" aria-label="推进">推</button>
             <button class="sketch-btn small" data-hold="right" aria-label="右转">右</button>
             <button class="sketch-btn small" data-hold="brake" aria-label="逆推制动">刹</button>
-            <button class="sketch-btn small" data-action="warp" title="切换时间倍率">时间 ×${warp}</button>
+            <div class="warp-group" aria-label="时间倍率">
+              <button class="sketch-btn small" data-action="warp-down" aria-label="降低时间倍率" title="减速 (,)" ${warp <= 1 ? 'disabled' : ''}>‹</button>
+              <button class="sketch-btn small warp-readout" data-action="warp-reset" data-live="warp" title="重置为 1× (/)">×${warp}</button>
+              <button class="sketch-btn small" data-action="warp-up" aria-label="提高时间倍率" title="加速 (.)">›</button>
+            </div>
             <span class="hint" data-live="hint">最近矿石 ${formatDist(resolvedTarget(s)?.distance)}</span>
           </div>
         </section>
@@ -227,10 +236,13 @@ function renderShell() {
         </div>
       `}
 
-      <div class="camera-controls" aria-label="镜头控制">
-        <button class="sketch-btn small" data-action="view-mode">${stage?.getMode() === 'overview' ? '跟随飞船' : '星系全景'}</button>
-        <button class="sketch-btn small" data-action="zoom-in" title="放大">+</button>
-        <button class="sketch-btn small" data-action="zoom-out" title="缩小">−</button>
+      <div class="camera-controls" aria-label="镜头与视角">
+        <button class="sketch-btn small" data-focus="ship" aria-pressed="${(stage?.getFocus() || 'ship') === 'ship'}">飞船</button>
+        <button class="sketch-btn small" data-focus="home" aria-pressed="${stage?.getFocus() === 'home'}">母星</button>
+        <button class="sketch-btn small" data-focus="moon" aria-pressed="${stage?.getFocus() === 'moon'}">卫星</button>
+        <button class="sketch-btn small" data-focus="system" aria-pressed="${stage?.getFocus() === 'system'}">星系</button>
+        <button class="sketch-btn small" data-action="zoom-in" title="放大 (+)">+</button>
+        <button class="sketch-btn small" data-action="zoom-out" title="缩小 (-)">−</button>
         <button class="sketch-btn small" data-action="refresh" title="重置镜头">⟲</button>
       </div>
     </div>
@@ -312,6 +324,14 @@ function updateHUD(forceDial = false) {
   root.querySelectorAll('[data-sas-mode]').forEach(button => {
     button.setAttribute('aria-pressed', String(ship.sasMode === button.dataset.sasMode));
   });
+
+  const ladder = warpLadder();
+  const maxWarp = ladder.at(-1);
+  set('warp', `×${warp}`);
+  const downBtn = root.querySelector('[data-action="warp-down"]');
+  const upBtn = root.querySelector('[data-action="warp-up"]');
+  if (downBtn) downBtn.disabled = warp <= 1;
+  if (upBtn) upBtn.disabled = warp >= maxWarp;
 
   if (forceDial || s.phase === 'flight') {
     renderFlightInstruments(root.querySelector('[data-instruments]'), s);
@@ -410,6 +430,7 @@ function renderModal() {
         <div class="info-line"><b>02 / 重力转弯</b><span>穿过稠密大气时保持小迎角逐渐向右倾转，降低气动阻力并积累切向轨道速度。</span></div>
         <div class="info-line"><b>03 / 姿态与制动</b><span><span class="kbd">A</span>/<span class="kbd">D</span> 施加反作用轮力矩，<span class="kbd">T</span> 切换 SAS，点击「顺行/逆行」自动对齐速度矢量；<span class="kbd">空格</span> 自动逆推制动。</span></div>
         <div class="info-line"><b>04 / 再入与开伞</b><span>高速再入会产生气动加热；高度降至 5,000 m 以下且空速低于 300 m/s 时按 <span class="kbd">P</span> 展开降落伞平稳着陆后回收。</span></div>
+        <div class="info-line"><b>05 / 视角与时间</b><span>滚轮或 <span class="kbd">+</span>/<span class="kbd">-</span> 无缝缩放至整个星系，点击「飞船/母星/卫星/星系」或按 <span class="kbd">M</span> 切换聚焦；<span class="kbd">,</span>/<span class="kbd">.</span>/<span class="kbd">/</span> 平滑调节时间倍率。</span></div>
       </div>`;
   } else if (modal === 'settings') {
     title = '设置与航行日志';
@@ -440,12 +461,35 @@ function clearHolds() {
   pointerHeld.turn = 0;
 }
 
-function nextWarpValue() {
+const ATMO_WARPS = [1, 2, 3, 4, 5];
+const VAC_WARPS = [1, 2, 3, 5, 10, 20, 50, 100, 250, 500];
+
+function warpLadder() {
   const inAtmo = (game.state.flight?.aero?.density || 0) > 0;
-  const maxAllowed = inAtmo ? 5 : 500;
-  const seq = [1, 5, 20, 100, 500].filter(v => v <= maxAllowed);
-  const idx = seq.indexOf(warp);
-  return seq[(idx + 1) % seq.length] || 1;
+  return inAtmo ? ATMO_WARPS : VAC_WARPS;
+}
+
+function setWarp(next) {
+  const ladder = warpLadder();
+  const clamped = ladder.includes(next) ? next : (ladder.find(v => v >= next) || ladder.at(-1));
+  warp = clamped;
+  const el = root.querySelector('[data-live="warp"]');
+  if (el) el.textContent = `×${warp}`;
+  const downBtn = root.querySelector('[data-action="warp-down"]');
+  const upBtn = root.querySelector('[data-action="warp-up"]');
+  if (downBtn) downBtn.disabled = warp <= 1;
+  if (upBtn) upBtn.disabled = warp >= ladder.at(-1);
+}
+
+function stepWarp(delta) {
+  const ladder = warpLadder();
+  let idx = ladder.indexOf(warp);
+  if (idx === -1) {
+    idx = ladder.findIndex(v => v >= warp);
+    if (idx === -1) idx = ladder.length - 1;
+  }
+  const nextIdx = Math.max(0, Math.min(ladder.length - 1, idx + delta));
+  setWarp(ladder[nextIdx]);
 }
 
 root.addEventListener('click', e => {
@@ -479,6 +523,10 @@ root.addEventListener('click', e => {
   if (target.dataset.sasMode) {
     const next = game.state.ship.sasMode === target.dataset.sasMode ? 'damp' : target.dataset.sasMode;
     act(() => game.setSASMode(next), { rebuild: false });
+    return;
+  }
+  if (target.dataset.focus) {
+    stage?.setFocus(target.dataset.focus, { fit: true });
     return;
   }
   switch (target.dataset.action) {
@@ -525,9 +573,14 @@ root.addEventListener('click', e => {
         act(() => game.reset());
       }
       break;
-    case 'warp':
-      warp = nextWarpValue();
-      target.textContent = '时间 ×' + warp;
+    case 'warp-up':
+      stepWarp(1);
+      break;
+    case 'warp-down':
+      stepWarp(-1);
+      break;
+    case 'warp-reset':
+      setWarp(1);
       break;
     case 'cut-throttle':
       act(() => game.setThrottle(0), { rebuild: false });
@@ -535,17 +588,11 @@ root.addEventListener('click', e => {
     case 'sas':
       act(() => game.setSAS(!game.state.ship.sas), { rebuild: false });
       break;
-    case 'view-mode':
-      if (stage) {
-        stage.setMode(stage.getMode() === 'overview' ? 'auto' : 'overview');
-        target.textContent = stage.getMode() === 'overview' ? '跟随飞船' : '星系全景';
-      }
-      break;
     case 'zoom-in':
-      stage?.zoomBy(1.25);
+      stage?.zoomBy(1.35);
       break;
     case 'zoom-out':
-      stage?.zoomBy(0.8);
+      stage?.zoomBy(1 / 1.35);
       break;
     case 'refresh':
       stage?.resetView();
@@ -603,10 +650,17 @@ window.addEventListener('keydown', e => {
   if (modal || game.state.phase !== 'flight' || e.target.matches('input,textarea,select')) return;
 
   const key = e.key.toLowerCase();
-  if (['w', 'arrowup', 'a', 'arrowleft', 'd', 'arrowright', 's', 'arrowdown', ' ', 'e', 'p', 'shift', 'control', 'z', 'x', 't'].includes(key)) {
+  if (['w', 'arrowup', 'a', 'arrowleft', 'd', 'arrowright', 's', 'arrowdown', ' ', 'e', 'p', 'shift', 'control', 'z', 'x', 't', '.', ',', '/', 'm', '=', '+', '-'].includes(key)) {
     e.preventDefault();
   }
   heldKeys.add(key);
+
+  if (key === '.') stepWarp(1);
+  if (key === ',') stepWarp(-1);
+  if (key === '/') setWarp(1);
+  if (key === '=' || key === '+') stage?.zoomBy(1.35);
+  if (key === '-') stage?.zoomBy(1 / 1.35);
+  if (key === 'm') stage?.setFocus(stage.getFocus() === 'system' ? 'ship' : 'system', { fit: true });
 
   if (key === 'e') {
     const rock = resolvedTarget(game.state);
@@ -674,14 +728,10 @@ function frame(now) {
     // Safety-clamp high warp in atmosphere or active burn
     const inAtmo = (game.state.flight?.aero?.density || 0) > 0;
     if (inAtmo && warp > 5) {
-      warp = 5;
-      const wb = root.querySelector('[data-action="warp"]');
-      if (wb) wb.textContent = `时间 ×${warp}`;
+      setWarp(5);
     }
     if (!wasInAtmo && inAtmo && warp > 5) {
-      warp = 1;
-      const wb = root.querySelector('[data-action="warp"]');
-      if (wb) wb.textContent = '时间 ×1';
+      setWarp(1);
       notify('进入大气层，时间倍率已自动降至 1×');
     }
     wasInAtmo = inAtmo;
@@ -694,15 +744,13 @@ function frame(now) {
 
   if (wasFlight && !flying) {
     notify(s.lastMessage);
-    warp = 1;
+    setWarp(1);
     stage?.clearTrail();
     renderShell();
   } else if (flying && s.ship.status !== previousStatus) {
     if (s.ship.status === 'crashed') stage?.triggerCrash(s.ship.x, s.ship.y);
     if (['landed', 'crashed'].includes(s.ship.status)) {
-      warp = 1;
-      const wb = root.querySelector('[data-action="warp"]');
-      if (wb) wb.textContent = '时间 ×1';
+      setWarp(1);
       notify(s.lastMessage);
     }
     updateHUD(true);

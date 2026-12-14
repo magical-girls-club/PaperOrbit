@@ -26,6 +26,11 @@ test('dashboard, navigation, locked modules and responsive screenshots', async (
   await expect(page.locator('#paper-stage')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await screenshot(page, testInfo, 'dashboard');
+  await page.locator('[data-focus=system]').click();
+  await expect(page.locator('[data-focus=system]')).toHaveAttribute('aria-pressed', 'true');
+  await page.waitForTimeout(550);
+  await screenshot(page, testInfo, 'system');
+  await page.locator('[data-focus=ship]').click();
   await page.getByRole('button', { name: '航天器组装', exact: true }).click();
   const hangar = page.getByRole('dialog', { name: '航天器组装机库' });
   await expect(hangar).toBeVisible();
@@ -64,7 +69,14 @@ test('dashboard, navigation, locked modules and responsive screenshots', async (
 
 test('liftoff, parachute landing, surface sampling, recovery, claim, research and equip', async ({ page }, testInfo) => {
   await page.locator('[data-action=launch]:visible').click();
-  await page.locator('[data-action=warp]').click(); // 5x physical warp in atmosphere
+  const warpReadout = page.locator('[data-live=warp]');
+  await expect(warpReadout).toHaveText('×1');
+  for (let i = 0; i < 4; i++) await page.locator('[data-action=warp-up]').click();
+  await expect(warpReadout).toHaveText('×5');
+  await page.locator('[data-action=warp-down]').click();
+  await expect(warpReadout).toHaveText('×4');
+  await page.locator('[data-action=warp-up]').click();
+  await expect(warpReadout).toHaveText('×5');
   const mobile = testInfo.project.name.startsWith('mobile');
   const thrust = page.locator('.controlbar [data-hold=thrust]');
   await thrust.scrollIntoViewIfNeeded();
@@ -166,7 +178,7 @@ test('manual flight console: sustained throttle, cut-off and SAS modes', async (
 
 test('high-speed impact blocks recovery and terminateMission resets to pad', async ({ page }) => {
   await page.locator('[data-action=launch]:visible').click();
-  await page.locator('[data-action=warp]').click(); // 5x warp
+  for (let i = 0; i < 4; i++) await page.locator('[data-action=warp-up]').click(); // 5x warp
   const thrust = page.locator('.controlbar [data-hold=thrust]');
   const button = await thrust.boundingBox();
   await page.mouse.move(button.x + button.width / 2, button.y + button.height / 2);
