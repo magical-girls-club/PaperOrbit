@@ -357,12 +357,13 @@ export function createGame(options = {}) {
     return result(true, '返航导航已接管：使用真实推力与燃料，安全进入回收区后自动回收；不保证绕开天体');
   }
   function manualControl() { state.flight.returning = false; state.flight.autopilot = null; }
-  function setThrottle(value) {
+  function setThrottle(value, { silent = false } = {}) {
     if (state.phase !== 'flight' || state.ship.status === 'crashed') return result(false, '需要可操纵的在航飞船才能调整油门');
     if (!Number.isFinite(value)) return result(false, '油门需要 0 到 1 之间的数值');
     manualControl();
     state.ship.throttle = clamp(value, 0, 1);
-    return result(true, '手动油门 ' + Math.round(state.ship.throttle * 100) + '%');
+    const message = '手动油门 ' + Math.round(state.ship.throttle * 100) + '%';
+    return silent ? { ok: true, message } : result(true, message);
   }
   function setSAS(enabled) {
     if (typeof enabled !== 'boolean') return result(false, 'SAS 设置需要布尔值');
@@ -501,15 +502,24 @@ export function createGame(options = {}) {
         result(false, '返航燃料耗尽，已转入无动力滑行；没有自动传送，可主动请求救援');
       }
       if (flight.returning) thrust = navigationControl(h);
-      else if (input.brake && Math.hypot(ship.vx, ship.vy) > .1) {
-        // Pilot assistance points retrograde; all deceleration uses engine force.
-        const desiredAngle = Math.atan2(-ship.vy, -ship.vx);
-        rotate(h, 0, desiredAngle);
-        const alignment = Math.cos(wrapAngle(desiredAngle - ship.angle));
-        thrust = alignment > .95 ? Math.min(1, Math.hypot(ship.vx, ship.vy) / (getStats().acceleration * .3)) : 0;
+      else if (input.brake) {
+        const refId = orbitalTelemetry(ship, state.world.bodies)?.bodyId;
+        const refBody = state.world.bodies.find(b => b.id === refId) || { vx: 0, vy: 0 };
+        const rvx = ship.vx - refBody.vx, rvy = ship.vy - refBody.vy;
+        const relSpeed = Math.hypot(rvx, rvy);
+        if (relSpeed > .1) {
+          // Pilot assistance points retrograde relative to reference body; deceleration uses engine force.
+          const desiredAngle = Math.atan2(-rvy, -rvx);
+          rotate(h, 0, desiredAngle);
+          const alignment = Math.cos(wrapAngle(desiredAngle - ship.angle));
+          thrust = alignment > .95 ? Math.min(1, relSpeed / (getStats().acceleration * .3)) : 0;
+        } else {
+          rotate(h, turn);
+          thrust = 0;
+        }
       } else {
         rotate(h, turn);
-        thrust = input.brake ? 0 : (momentaryThrust ?? ship.throttle);
+        thrust = momentaryThrust ?? ship.throttle;
       }
       thrust = Math.min(thrust, ship.fuel / (PHYSICS.fuelRate * h));
       const acceleration = getStats().acceleration * (flight.separated ? 1.2 : 1) * thrust;

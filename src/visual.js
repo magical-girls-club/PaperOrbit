@@ -13,7 +13,7 @@
  * predictions are clipped rather than shrinking those objects to invisibility.
  * Targets retain data-target="planet|moon|belt" for delegated handlers.
  */
-const C = { cream: '#e9e5d6', coral: '#f2816d', muted: '#72828b', navy: '#101c27' };
+const C = { cream: '#242629', coral: '#cf4a3a', muted: '#7a7e85', navy: '#f8f6ef' };
 const finite = Number.isFinite;
 const point = p => p && finite(p.x) && finite(p.y);
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));

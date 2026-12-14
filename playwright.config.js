@@ -1,4 +1,21 @@
 import { defineConfig, devices } from '@playwright/test';
+import { existsSync, readdirSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+
+function findBrowserConfig() {
+  const cacheDir = join(homedir(), '.cache', 'ms-playwright');
+  if (existsSync(cacheDir)) {
+    const entries = readdirSync(cacheDir);
+    const hasFullChromium = entries.some(name => name.startsWith('chromium-') && existsSync(join(cacheDir, name, 'chrome-linux64', 'chrome')));
+    if (hasFullChromium) return { channel: 'chromium' };
+    const shellDir = entries.find(name => name.startsWith('chromium_headless_shell-') && existsSync(join(cacheDir, name, 'chrome-headless-shell-linux64', 'chrome-headless-shell')));
+    if (shellDir) {
+      return { launchOptions: { executablePath: join(cacheDir, shellDir, 'chrome-headless-shell-linux64', 'chrome-headless-shell') } };
+    }
+  }
+  return { channel: 'chromium' };
+}
 
 export default defineConfig({
   testDir: './e2e',
@@ -9,7 +26,7 @@ export default defineConfig({
   reporter: [['list'], ['html', { open: 'never' }]],
   use: {
     baseURL: 'http://127.0.0.1:4173',
-    channel: 'chromium', // Full Chromium: no separate headless-shell download needed.
+    ...findBrowserConfig(),
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
   },

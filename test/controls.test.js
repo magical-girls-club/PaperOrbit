@@ -171,3 +171,25 @@ test('recovery, rescue, relaunch and touchdown clear engine settings and angular
   assert.equal(game.state.ship.status, 'landed');
   for (const key of ['throttle', 'appliedThrottle', 'angularVelocity']) near(game.state.ship[key], 0);
 });
+
+test('retrograde brake uses reference-body relative velocity near moving moon', () => {
+  const game = createGame({ storage: null }); game.launch();
+  const moon = game.state.world.bodies.find(b => b.id === 'moon');
+  Object.assign(game.state.ship, { x: moon.x + 80, y: moon.y, vx: moon.vx + 15, vy: moon.vy, angle: Math.PI });
+  const initialRel = Math.hypot(game.state.ship.vx - moon.vx, game.state.ship.vy - moon.vy);
+  advance(game, .8, { brake: true });
+  const currentMoon = game.state.world.bodies.find(b => b.id === 'moon');
+  const finalRel = Math.hypot(game.state.ship.vx - currentMoon.vx, game.state.ship.vy - currentMoon.vy);
+  assert.ok(finalRel < initialRel - 5, `expected Moon-relative speed to drop: ${initialRel} -> ${finalRel}`);
+});
+
+test('silent setThrottle updates throttle and cancels return without flooding log', () => {
+  const game = flying();
+  game.returnHome();
+  const logCountBefore = game.state.log.length;
+  const res = game.setThrottle(.55, { silent: true });
+  assert.equal(res.ok, true);
+  near(game.state.ship.throttle, .55);
+  assert.equal(game.state.flight.returning, false);
+  assert.equal(game.state.log.length, logCountBefore);
+});
